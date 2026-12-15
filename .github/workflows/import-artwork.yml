@@ -1,0 +1,48 @@
+name: Import verified artwork
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import-artwork.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: road2profit-artwork-import
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.repository == 'siqness7/road2profit' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch and verify original images
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets/logo assets/banners assets/favicon
+          curl --fail --location --silent --show-error --max-time 60 'https://perfect-eagle-creation.wpcomstaging.com/wp-content/uploads/2026/12/siqness-7-logo.png.webp' -o assets/logo/siqness-7-logo.webp
+          curl --fail --location --silent --show-error --max-time 60 'https://perfect-eagle-creation.wpcomstaging.com/wp-content/uploads/2026/12/road2profit-banner.png.webp' -o assets/banners/road2profit-banner.webp
+          test "$(git hash-object assets/logo/siqness-7-logo.webp)" = a113da149421f6ac10dcf28b698a3ad2843d2127
+          test "$(git hash-object assets/banners/road2profit-banner.webp)" = 1a7c18b9b70121638f2c104112e76d5015dd23df
+      - name: Create and verify favicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'Pillow==12.3.0'
+          python -c "from PIL import Image; Image.open('assets/logo/siqness-7-logo.webp').convert('RGB').resize((512,512),Image.Resampling.LANCZOS).save('assets/favicon/site-icon-512.png',format='PNG',optimize=True)"
+          test "$(git hash-object assets/favicon/site-icon-512.png)" = 87e31f4be94aa16954e904903ef767d0f702f95f
+      - name: Commit only verified artwork
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add assets/logo/siqness-7-logo.webp assets/banners/road2profit-banner.webp assets/favicon/site-icon-512.png
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import verified Road2Profit artwork'
+          git fetch origin main develop
+          git merge-base --is-ancestor origin/main HEAD
+          git merge-base --is-ancestor origin/develop HEAD
+          git push --atomic origin HEAD:refs/heads/main HEAD:refs/heads/develop
