@@ -1,5 +1,8 @@
 # Roadmap
 
+## Current release v1.1.1
+Public event name: BEAT THE ODDS. Branding: Road2profit by Siqness7. No changes to the financial model or schedule.
+
 ## Baseline v1.1.0
 English public UI, bilingual admin, countdown, manual ledger and SVG chart, optional Twitch player, social links, responsive layout, banner-inspired styling. Logo/banner are WordPress media; the site-level favicon is configured separately.
 
