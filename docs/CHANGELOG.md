@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — 2026-12-15
+- Rename the event heading from LASTCHANCE to BEAT THE ODDS and align the fallback branding with Road2profit by Siqness7.
+- Bump asset cache versions. No CSS, financial logic, storage schema, timer, or Twitch behavior changes.
+
 ## 1.1.0 — 2026-12-15
 - English-only public dashboard; bilingual administration retained.
 - Red, gold and purple palette; countdown ordering and mobile currency styling.
