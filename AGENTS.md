@@ -1,7 +1,7 @@
 # Road2Profit development instructions
 
 - Work on develop or a feature branch based on develop; review before merging to main. Never force-push or overwrite existing history. Do not deploy without explicit approval.
-- The plugin source lives in wordpress/road2profit-dashboard/. The installed plugin baseline is v1.1.0. Preserve the WordPress option r2p_dashboard_v1, shortcode [road2profit_dashboard], and public read-only REST interface unless an explicitly reviewed migration is required.
+- The plugin source lives in wordpress/road2profit-dashboard/. The source release is v1.1.1. Verify the installed version before deploying. Public brand: Road2profit by Siqness7; event heading: BEAT THE ODDS. The name describes a personal story, not a claim that casino odds can be overcome. Preserve the WordPress option r2p_dashboard_v1, shortcode [road2profit_dashboard], and public read-only REST interface unless an explicitly reviewed migration is required.
 - English-only public UI; bilingual Czech/English administration. Preserve the red/gold/purple dark theme, responsive layout, legible currency values and user-supplied branding. Page-level styles and media assignments are separate from plugin code.
 - Store amounts in integer euro cents, timestamps in Unix seconds; display times in Europe/Prague. A balance snapshot is not a transaction. Tips and withdrawals are separate; never mix tips with gambling gains. Never fabricate results or present the experiment as an earning strategy. Retain the 18+ and loss/addiction risk disclosures.
 - Keep admin writes capability-checked and nonce-protected, validate inputs, escape output, and do not introduce automated gambling, payment handling or casino-account integrations.
