@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+wp-config.php
+*.sql
+*.sql.gz
+*.log
+*.pem
+*.key
+node_modules/
+vendor/
+.DS_Store
+*.zip
+/dist/
