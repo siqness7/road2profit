@@ -22,6 +22,7 @@ let credential='',busy=false,connected=false,generation=0,controller=null;
 let memorySelection=new Map(),memoryPage=[],memoryNext=null,memoryQuery='',memoryType='all';
 function clearResults(){
   $('capabilities').textContent='Neověřeno.';
+  $('gov-status').textContent='Neověřeno.';$('gov-audit').textContent='Nenačteno.';$('gov-mode').value='0';$('gov-limit').value='100';for(const k of ['draft','memory','webhook_register'])$('gov-'+k).checked=false;
   $('telegram').textContent='Neověřeno.';
   $('storage').textContent='Neověřeno.';
   $('webhook-status').textContent='Neověřeno.';
@@ -32,7 +33,7 @@ function clearResults(){
   $('copy').disabled=true;
 }
 function updateButtons(){
-  for(const id of ['verify','telegram-check','storage-check','generate','webhook-check','webhook-register','webhook-unregister','memory-search','memory-next','memory-clear'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
+  for(const id of ['verify','telegram-check','storage-check','generate','webhook-check','webhook-register','webhook-unregister','memory-search','memory-next','memory-clear','gov-check','gov-save','gov-stop','gov-resume'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
   $('memory-next').disabled=busy||!connected||!memoryNext;
   $('unlock').disabled=busy;
   $('copy').disabled=busy||!connected||!$('draft').value||!$('review').checked;
@@ -52,7 +53,7 @@ async function request(payload){
     if(current!==generation)return null;
     let data;try{data=await response.json()}catch{throw new Error('Odpověď serveru není dostupná. Ověř přihlášení do Vercelu.')}
     if(!response.ok||!data.ok){
-      const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.',invalid_memory_input:'Neplatný výběr paměti nebo chybějící potvrzení.',memory_not_configured:'Paměť není nakonfigurována.',memory_unavailable:'Paměť není dostupná.',memory_invalid_record:'Neplatný záznam paměti.',memory_event_unavailable:'Vybraná událost již není dostupná nebo se změnila. Načti paměť znovu.',memory_context_too_large:'Vybrané události přesahují 6000 znaků.',external_webhook_conflict:'Jiný webhook je registrován. Nebyl změněn.',webhook_confirmation_required:'Vyžaduje se výslovné potvrzení.',webhook_not_configured:'Konfigurace webhooku není úplná nebo publikování není vypnuté.',webhook_channel_mismatch:'ID kanálu nesouhlasí.',webhook_mutation_unverified:'Výsledek změny nelze potvrdit. Nejprve ověř stav; neopakuj změnu naslepo.'};
+      const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.',governance_unavailable:'Řídicí pravidla nejsou dostupná. Akce zablokována.',governance_conflict:'Souběžná změna nebo nepotvrzený zápis. Obnov stav před opakováním.',governance_stopped:'Nouzové zastavení je aktivní.',governance_denied:'Činnost není povolena.',governance_budget_exhausted:'Měsíční limit požadavků vyčerpán.',governance_confirmation_required:'Vyžaduje se schválení akce.',governance_approval_invalid:'Schválení vypršelo, bylo použito nebo změněno.',invalid_governance_input:'Neplatná pravidla agenta.',invalid_memory_input:'Neplatný výběr paměti nebo chybějící potvrzení.',memory_not_configured:'Paměť není nakonfigurována.',memory_unavailable:'Paměť není dostupná.',memory_invalid_record:'Neplatný záznam paměti.',memory_event_unavailable:'Vybraná událost již není dostupná nebo se změnila. Načti paměť znovu.',memory_context_too_large:'Vybrané události přesahují 6000 znaků.',external_webhook_conflict:'Jiný webhook je registrován. Nebyl změněn.',webhook_confirmation_required:'Vyžaduje se výslovné potvrzení.',webhook_not_configured:'Konfigurace webhooku není úplná nebo publikování není vypnuté.',webhook_channel_mismatch:'ID kanálu nesouhlasí.',webhook_mutation_unverified:'Výsledek změny nelze potvrdit. Nejprve ověř stav; neopakuj změnu naslepo.'};
       if(data.error==='webhook_not_configured'&&data.checks)throw new Error('Registrace zablokována: '+formatWebhookChecks(data.checks));
       if(data.error==='gateway_request_failed'){
         const codeMessages={customer_verification_required:'Vercel vyžaduje ověření platební metody.',insufficient_funds:'AI Gateway nemá dostupné kredity.',quota_for_entity_exceeded:'Byl dosažen limit čerpání.',model_not_available:'Model není pro účet dostupný.',model_not_found:'Model nebyl nalezen.',rate_limit_exceeded:'Překročen limit požadavků.',invalid_api_key:'Autentizace AI Gateway selhala.',unauthorized:'Autentizace AI Gateway selhala.',invalid_request_error:'AI Gateway odmítla parametry požadavku.',forbidden:'Přístup byl odmítnut.'};
@@ -75,7 +76,27 @@ async function check(){
     updateButtons();
   }catch(e){lock();$('auth-status').textContent=e.message||'Přístup nebyl ověřen.';}
 }
-$('login').addEventListener('submit',async e=>{e.preventDefault();if(busy)return;credential=$('secret').value.trim();$('secret').value='';if(credential.length<32){lock();$('auth-status').textContent='Zadej platný přístupový klíč.';return;}updateButtons();await check();});
+function showGovernance(g){
+ $('gov-mode').value=String(g.mode);$('gov-limit').value=String(g.monthly_limit);
+ for(const k of ['draft','memory','webhook_register'])$('gov-'+k).checked=g.permissions[k]===true;
+ $('gov-status').textContent=['Režim: '+g.mode_name,'Nouzové zastavení: '+(g.stopped?'AKTIVNÍ':'ne'),'Rezervované AI požadavky: '+g.used+' / '+g.monthly_limit+' ('+g.month+' UTC)','Zbývá: '+g.remaining,'Automatizace: neaktivní','Publikování: zakázáno','Čekající schválení: '+(g.approval_pending?'ano':'ne'),...g.rules].join('\\n');
+ $('gov-audit').textContent=g.audit.length?g.audit.map(a=>new Date(a.at).toLocaleString('cs-CZ')+' · '+a.action).join('\\n'):'Bez záznamů.';
+}
+async function govern(action){
+ if(busy)return;
+ let payload={action};
+ if(action!=='governance_status'){
+  if(!window.confirm(action==='governance_stop'?'Nouzově zablokovat nové akce agenta? Příjem Telegram událostí zůstane funkční.':action==='governance_resume'?'Obnovit ruční provoz?':'Uložit oprávnění a limit? Automatizace se nespustí.'))return;
+  payload.confirm=true;
+  if(action==='governance_settings'){payload.mode=Number($('gov-mode').value);payload.monthly_limit=Number($('gov-limit').value);payload.permissions=Object.fromEntries(['draft','memory','webhook_register'].map(k=>[k,$('gov-'+k).checked]));}
+ }
+ try{const d=await request(payload);if(d)showGovernance(d.governance);}catch(e){$('gov-status').textContent=e.message||'Operace selhala.';}
+}
+$('gov-check').addEventListener('click',()=>govern('governance_status'));
+$('gov-save').addEventListener('click',()=>govern('governance_settings'));
+$('gov-stop').addEventListener('click',()=>govern('governance_stop'));
+$('gov-resume').addEventListener('click',()=>govern('governance_resume'));
+$('login').addEventListener('submit',async e=>{e.preventDefault();if(busy)return;credential=$('secret').value.trim();$('secret').value='';if(credential.length<32){lock();$('auth-status').textContent='Zadej platný přístupový klíč.';return;}updateButtons();await check();if(connected)await govern('governance_status');});
 $('lock').addEventListener('click',lock);
 $('verify').addEventListener('click',check);
 $('telegram-check').addEventListener('click',async()=>{
@@ -154,7 +175,10 @@ $('draft-form').addEventListener('submit',async e=>{
   if((!facts.length&&!items.length)||facts.length>8||facts.some(x=>x.length>300)){$('draft-status').textContent='Zadej až 8 faktů (max. 300 znaků na řádek) nebo vyber ověřené události.';return;}
   $('draft').value='';$('review').checked=false;$('draft-status').textContent='Generuji návrh…';updateButtons();
   try{
-    const d=await request({action:'draft',language:$('language').value,topic:$('topic').value,facts,...(items.length?{memory_items:items,memory_confirm:true}:{})});if(!d)return;
+    const payload={language:$('language').value,topic:$('topic').value,facts,...(items.length?{memory_items:items,memory_confirm:true}:{})};
+    const prepared=await request({action:'draft_prepare',...payload});if(!prepared)return;
+    if(!window.confirm('Schválit jeden AI požadavek s právě vybranými vstupy? Návrh nebude publikován.')){$('draft-status').textContent='Neschváleno. Požadavek neodeslán AI.';return;}
+    const d=await request({action:'draft',...payload,approval_id:prepared.approval_id});if(!d)return;
     $('draft').value=d.draft;$('draft-status').textContent='Návrh vytvořen. Nebyl publikován. Události použité z paměti: '+(d.memory_events_used||0);
   }catch(e){$('draft-status').textContent=e.message||'Generování selhalo.';}finally{updateButtons();}
 });
@@ -169,10 +193,11 @@ lock();
 `;
 function page(nonce){
 return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Road2Profit Agent Control Center</title><style nonce="${nonce}">${styles}</style><script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script><script defer src="/_vercel/insights/script.js"></script></head>
-<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.4 · Agent Memory System v1.0</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování. Webhook lze měnit pouze ručně po potvrzení.</p></header>
+<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.5 · Agent Governance System v1.0</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování. Webhook lze měnit pouze ručně po potvrzení.</p></header>
 <section><h2>Přístup správce</h2><form id="login" autocomplete="off"><label for="secret">Přístupový klíč agenta</label><input id="secret" type="password" autocomplete="off" spellcheck="false" required minlength="32" maxlength="256"><div class="actions"><button id="unlock" type="submit">Ověřit a odemknout</button><button id="lock" type="button" class="secondary">Uzamknout</button></div></form><p id="auth-status" class="status" role="status">Uzamčeno.</p><small>Klíč se neukládá v prohlížeči. Po 15 minutách nečinnosti se rozhraní uzamkne. Používej pouze na autorizované adrese Vercelu.</small></section>
 <div id="workspace" hidden><div class="columns"><section><h2>AI agent</h2><pre id="capabilities" role="status">Neověřeno.</pre><button id="verify" type="button">Obnovit konfiguraci</button></section>
 <section><h2>Telegram diagnostika</h2><p class="muted">Pouze čtení identity, kanálu, oprávnění a stavu webhooku.</p><pre id="telegram" role="status">Neověřeno.</pre><button id="telegram-check" type="button">Ověřit Telegram</button></section></div>
+<section><h2>Agent Governance System v1.0</h2><p class="muted">Výchozí Manual. Vyšší úrovně jsou uložená pravidla pro budoucí plánovač, nikoli spuštěná automatizace. Nouzové zastavení blokuje nové AI požadavky, čtení paměti a registraci webhooku; příjem událostí pokračuje. Již běžící požadavek nelze odvolat.</p><pre id="gov-status" role="status">Neověřeno.</pre><label for="gov-mode">Úroveň autonomie</label><select id="gov-mode"><option value="0">0 · Manual</option><option value="1">1 · Observer</option><option value="2">2 · Assistant</option><option value="3">3 · Supervised</option></select><label><input id="gov-draft" type="checkbox"> Ruční návrhy AI</label><label><input id="gov-memory" type="checkbox"> Čtení paměti</label><label><input id="gov-webhook_register" type="checkbox"> Ruční registrace webhooku</label><label for="gov-limit">Měsíční limit AI požadavků (0–100, UTC)</label><input id="gov-limit" type="number" min="0" max="100" step="1" value="100"><p class="muted">Počítá rezervované pokusy včetně selhání. Finanční limit nastavuje AI Gateway nezávisle; nezahrnuje Blob operace.</p><div class="actions"><button id="gov-check" type="button" class="secondary">Obnovit pravidla</button><button id="gov-save" type="button">Uložit pravidla</button><button id="gov-stop" type="button">NOUZOVÉ ZASTAVENÍ</button><button id="gov-resume" type="button" class="secondary">Obnovit Manual</button></div><h3>Audit posledních 100 operací</h3><pre id="gov-audit">Nenačteno.</pre></section>
 <section><h2>Správa Telegram webhooku</h2><p class="muted">Pouze příspěvky a jejich úpravy z ověřeného kanálu, privátní retence 30 dní. Před registrací ukonči případný jiný příjem událostí. Změny nezahazují čekající události, Telegram je však neuchovává déle než 24 hodin.</p><pre id="webhook-status" role="status">Neověřeno.</pre><div class="actions"><button id="webhook-check" type="button" class="secondary">Ověřit webhook</button><button id="webhook-register" type="button">Registrovat webhook</button><button id="webhook-unregister" type="button" class="secondary">Deaktivovat webhook</button></div></section>
 <section><h2>Privátní úložiště</h2><p class="muted">Test vytvoří jediný náhodný zkušební záznam, ověří jeho obsah a expiraci a pokusí se ho odstranit. Může čerpat operace Blob Storage; nepoužívá AI model ani Telegram.</p><pre id="storage" role="status">Neověřeno.</pre><button id="storage-check" type="button">Ověřit úložiště</button></section>
 <section><h2>Agent Memory System v1.0</h2><p class="muted">Privátní události z projektového kanálu. Retence 30 dní. Vyhledávání prochází vždy jednu stránku (max. 10 záznamů); výsledky jsou seřazené podle času v rámci stránky. Načítání může čerpat operace Blob Storage.</p><label for="memory-query">Vyhledat text nebo ID</label><input id="memory-query" maxlength="120"><label for="memory-type">Typ události</label><select id="memory-type"><option value="all">Všechny</option><option value="channel_post">Nové příspěvky</option><option value="edited_channel_post">Úpravy příspěvků</option></select><div class="actions"><button id="memory-search" type="button">Načíst / vyhledat</button><button id="memory-next" type="button" class="secondary">Další stránka</button></div><p id="memory-status" role="status">Nenačteno.</p><div id="memory-events"></div><h3>Vybrané události (max. 3)</h3><pre id="memory-selected"></pre><button id="memory-clear" type="button" class="secondary">Zrušit výběr</button><label><input id="memory-confirm" type="checkbox"> Ověřil jsem obsah vybraných událostí, neobsahují osobní údaje ani tajné údaje a souhlasím s jejich předáním AI při tvorbě návrhu.</label></section>

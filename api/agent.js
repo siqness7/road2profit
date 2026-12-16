@@ -4,6 +4,7 @@ const { makeHandler: makeTelegramHandler } = require('./telegram.js');
 const { checkStorage } = require('../lib/storage-check.cjs');
 const { webhookAdmin } = require('../lib/webhook-admin.cjs');
 const { listMemory,contextMemory,validSelection,memoryError } = require('../lib/agent-memory.cjs');
+const {makeGovernance,governanceError}=require('../lib/agent-governance.cjs');
 
 const policy = [
   'You are the Road2Profit editorial assistant. Create a neutral factual draft only, not a published message.',
@@ -20,7 +21,7 @@ function authorized(header, key) {
   const a = Buffer.from(header), b = Buffer.from('Bearer ' + key);
   return a.length === b.length && timingSafeEqual(a,b);
 }
-function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=checkStorage,memorySdk}={}) {
+function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=checkStorage,memorySdk,governance=makeGovernance({env})}={}) {
   return async function handler(req,res) {
     res.setHeader('Cache-Control','no-store');
     if(req.method!=='POST'){
@@ -36,15 +37,21 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     }catch{
       return res.status(400).json({ok:false,error:'invalid_body'});
     }
+    const govFail=e=>{const x=governanceError(e);return res.status(x.status).json({ok:false,error:x.error});};
+    if(body.action==='governance_status'||['governance_settings','governance_stop','governance_resume'].includes(body.action)){
+      try{const state=body.action==='governance_status'?await governance.status():await governance.change(body);return res.status(200).json({ok:true,governance:state});}catch(e){return govFail(e);}
+    }
     if(body.action==='status'){
       const diagnostic=makeTelegramHandler({env:{...env,TELEGRAM_CONTROL_SECRET:env.AGENT_CONTROL_SECRET,TELEGRAM_ENABLE_SEND:'false'},fetcher});
       return diagnostic({method:'POST',headers:{authorization:req.headers.authorization},body:{action:'status'}},res);
     }
     if(['webhook_status','webhook_register','webhook_unregister'].includes(body.action)){
+      if(body.action!=='webhook_status'&&body.confirm===true){try{await governance.authorizeWebhook(body.action);}catch(e){return govFail(e);}}
       const result=await webhookAdmin({body,env,fetcher});
       return res.status(result.status).json(result.data);
     }
     if(body.action==='memory_list'){
+      try{await governance.checkMemory();}catch(e){return govFail(e);}
       try{return res.status(200).json({ok:true,memory:await listMemory({body,env,sdk:memorySdk})});}
       catch(e){const x=memoryError(e);return res.status(x.status).json({ok:false,error:x.error});}
     }
@@ -53,9 +60,9 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
       return res.status(200).json({ok:true,storage:{configured:d.configured===true,write:d.write===true,read:d.read===true,delete:d.delete===true,ttl:d.ttl===true}});
     }
     if(body.action==='capabilities'){
-      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:'manual_authenticated_only',memory:'read_only_manual_context'});
+      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:'manual_authenticated_only',memory:'read_only_manual_context',governance:'v1'});
     }
-    if(body.action!=='draft')
+    if(!['draft','draft_prepare'].includes(body.action))
       return res.status(400).json({ok:false,error:'unsupported_action'});
     if(!['cs','en'].includes(body.language)||!['project_update','technical_update','community_rules','risk_notice'].includes(body.topic)||!Array.isArray(body.facts)||body.facts.length>8||body.facts.some(f=>typeof f!=='string'||!f.trim()||f.length>300))
       return res.status(400).json({ok:false,error:'invalid_draft_input'});
@@ -69,11 +76,15 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     const runtimeToken=req.headers['x-vercel-oidc-token'];
     const credential=typeof runtimeToken==='string'&&runtimeToken.trim()?runtimeToken:env.VERCEL_OIDC_TOKEN;
     if(!credential)return res.status(503).json({ok:false,error:'gateway_not_configured'});
+    if(body.action==='draft_prepare'){
+      try{return res.status(200).json({ok:true,...await governance.prepare(body)});}catch(e){return govFail(e);}
+    }
     let events;
     if(selected){
       try{events=await contextMemory({items:body.memory_items,env,sdk:memorySdk});}
       catch(e){const x=memoryError(e);return res.status(x.status).json({ok:false,error:x.error});}
     }
+    try{await governance.reserve(body);}catch(e){return govFail(e);}
     try{
       const response=await fetcher('https://ai-gateway.vercel.sh/v1/chat/completions',{
         method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},
