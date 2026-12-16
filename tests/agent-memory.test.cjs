@@ -34,7 +34,7 @@ test('selection re-reads immutable events by ID and revision, fails closed on ta
 });
 async function call(body,{auth='Bearer '+env.AGENT_CONTROL_SECRET,sdk,fetcher,override={}}={}){
  const result={};const res={setHeader(){},status(n){result.status=n;return this;},json(data){result.data=data;return this;}};
- await makeHandler({env:{...env,...override},memorySdk:sdk,fetcher})({method:'POST',headers:{authorization:auth},body},res);return result;
+ await makeHandler({env:{...env,...override},memorySdk:sdk,fetcher,governance:{reserve:async()=>{},checkMemory:async()=>{}}})({method:'POST',headers:{authorization:auth},body},res);return result;
 }
 test('memory list requires authentication and has no publishing or AI calls',async()=>{
  const m=mock();const fetcher=async()=>{throw Error('unexpected network')};

@@ -18,7 +18,7 @@ async function call(body,opts={}){
   };
   const result={};
   const res={setHeader(){},status(n){result.status=n;return this;},json(data){result.data=data;return this;}};
-  await makeHandler({env,fetcher,storageCheck:opts.storageCheck})({method:opts.method||'POST',headers:{authorization:opts.auth??'Bearer '+secret,...opts.headers},body},res);
+  await makeHandler({env,fetcher,storageCheck:opts.storageCheck,governance:{reserve:async()=>{},checkMemory:async()=>{}}})({method:opts.method||'POST',headers:{authorization:opts.auth??'Bearer '+secret,...opts.headers},body},res);
   return {...result,calls};
 }
 test('rejects unauthorized and non-POST',async()=>{assert.equal((await call(valid,{auth:'wrong'})).status,401);assert.equal((await call(valid,{method:'GET'})).status,405);});
