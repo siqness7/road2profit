@@ -40,7 +40,7 @@ test('emergency stop, memory permission, publishing flag and CAS lease block wor
  await assert.rejects(setup({TELEGRAM_ENABLE_SEND:'true'}).run('observe'),/scheduler_publishing_not_disabled/);
 });
 test('scheduled mode requires independent arming, explicit saved plan and due time',async()=>{
- const x=setup({AGENT_SCHEDULER_ENABLED:'true',CRON_SECRET:'c'.repeat(64)});await assert.rejects(x.g.schedulerSettings(plan(true)),/scheduler_disabled/);
+ const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});await assert.rejects(x.g.schedulerSettings(plan(true)),/scheduler_disabled/);
  await x.g.change(settings(1));await x.g.schedulerSettings(plan(true));assert.equal((await x.g.schedulerStatus()).effective,true);
  assert.equal((await x.run(undefined,'scheduled')).run.task,'observe');assert.equal((await x.run(undefined,'scheduled')).run.task,'diagnostics');assert.equal((await x.run(undefined,'scheduled')).skipped,'not_due');x.advance(3600000);assert.equal((await x.run(undefined,'scheduled')).run.task,'observe');
  await x.g.change(settings(0));assert.equal((await x.g.schedulerStatus()).enabled,false);await assert.rejects(x.run(undefined,'scheduled'),/scheduler_disabled/);
@@ -52,10 +52,41 @@ test('admin and clock endpoints enforce credentials and manual confirmation',asy
  const g={schedulerStatus:async()=>{calls++;return {};}};
  assert.equal((await invoke(agentHandler({env:x.config,governance:g}),'POST','wrong',{action:'scheduler_status'})).status,401);assert.equal(calls,0);
  assert.equal((await invoke(makeHandler({env:x.config,governance:g}),'GET','wrong')).status,503);
- const armed={...x.config,AGENT_SCHEDULER_ENABLED:'true',CRON_SECRET:'c'.repeat(64)};
+ const armed={...x.config,AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)};
  assert.equal((await invoke(makeHandler({env:armed,governance:g}),'GET','wrong')).status,401);
  assert.equal((await invoke(makeHandler({env:armed,governance:g}),'POST','Bearer '+armed.CRON_SECRET)).status,405);assert.equal(calls,0);
 });
 test('expired lease is interrupted and stale completion cannot overwrite newer work',async()=>{
  const x=setup();const a=await x.g.schedulerClaim('manual','observe');x.advance(121000);const b=await x.g.schedulerClaim('manual','diagnostics');assert.notEqual(a.id,b.id);await assert.rejects(x.g.schedulerFinish(a,{error:true}),/scheduler_interrupted/);await x.g.schedulerFinish(b,{error:true});assert.equal((await x.g.schedulerStatus()).history.length,2);
+});
+
+test('observer preparation persists preferred intervals without enabling or changing Manual',async()=>{
+ const x=setup();await x.g.change(settings());const prior=await x.g.status();
+ const r=await adminScheduler({body:{action:'observer_prepare',confirm:true},env:x.config,governance:x.g});
+ assert.equal(r.status,200);assert.deepEqual(r.data.scheduler.intervals,{observe:15,diagnostics:360});assert.equal(r.data.scheduler.enabled,false);assert.equal(r.data.scheduler.mode,0);assert.equal((await x.g.status()).monthly_limit,prior.monthly_limit);
+ assert.equal((await adminScheduler({body:{action:'observer_prepare'},env:x.config,governance:x.g})).status,400);
+});
+test('observer production gates block missing review, preview, reused key, and modes 2–3',async()=>{
+ const arm={AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)};
+ for(const missing of [{AGENT_OBSERVER_HISTORY_REVIEWED:undefined},{VERCEL_ENV:'preview'},{CRON_SECRET:env.AGENT_CONTROL_SECRET}]){
+  const x=setup({...arm,...missing});await x.g.change(settings(1));await assert.rejects(x.g.schedulerSettings(plan(true)),/scheduler_disabled/);
+ }
+ for(const mode of [2,3]){const x=setup(arm);await x.g.change(settings(mode));await assert.rejects(x.g.schedulerSettings(plan(true)),/scheduler_disabled/);}
+});
+test('one authorized tick executes both due tasks, atomically records health, and never invokes AI',async()=>{
+ const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});
+ await x.g.change(settings(1));await x.g.schedulerSettings({action:'scheduler_settings',confirm:true,enabled:true,intervals:{observe:15,diagnostics:360}});
+ const fetcher=async url=>{assert.match(url,/getWebhookInfo$/);return {ok:true,json:async()=>({ok:true,result:{url:'https://road2profit.vercel.app/api/telegram-webhook',pending_update_count:0,allowed_updates:['channel_post','edited_channel_post'],max_connections:1}})};};
+ const h=makeHandler({env:x.config,governance:x.g,memorySdk:x.sdk,fetcher});
+ async function invoke(){const out={};await h({method:'GET',headers:{authorization:'Bearer '+x.config.CRON_SECRET}},{setHeader(){},status(n){out.status=n;return this;},json(data){out.data=data;return this;}});return out;}
+ const a=await invoke();assert.equal(a.status,200);assert.deepEqual(a.data.runs.map(r=>r.task),['observe','diagnostics']);
+ const m=await x.g.monitoringStatus();assert.equal(m.history.length,1);assert.equal(m.latest.memory,'ok');assert.equal(m.latest.webhook,'managed');assert.equal(m.governance.used,0);assert.equal(JSON.stringify(m).includes('secret event body'),false);
+ const before=x.state();const b=await invoke();assert.equal(b.data.runs.length,0);assert.equal(x.state(),before);
+ await x.g.change({action:'governance_stop',confirm:true});const c=await invoke();assert.equal(c.data.skipped,'scheduler_stopped');assert.equal((await x.g.schedulerStatus()).enabled,false);
+});
+test('UTC interval slots avoid skipping tasks because of different dispatch jitter',()=>{
+ const {fresh,due}=require('../lib/scheduler-state.cjs');
+ const s=fresh(),t=Date.UTC(2026,11,16,12,14,59);s.last.observe=t;s.last.diagnostics=t;
+ assert.equal(due(s,t+1000,'observe'),'observe');
+ assert.equal(due(s,t+1000,'diagnostics'),null);
 });
