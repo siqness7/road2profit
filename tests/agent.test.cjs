@@ -18,7 +18,7 @@ async function call(body,opts={}){
   };
   const result={};
   const res={setHeader(){},status(n){result.status=n;return this;},json(data){result.data=data;return this;}};
-  await makeHandler({env,fetcher})({method:opts.method||'POST',headers:{authorization:opts.auth??'Bearer '+secret,...opts.headers},body},res);
+  await makeHandler({env,fetcher,storageCheck:opts.storageCheck})({method:opts.method||'POST',headers:{authorization:opts.auth??'Bearer '+secret,...opts.headers},body},res);
   return {...result,calls};
 }
 test('rejects unauthorized and non-POST',async()=>{assert.equal((await call(valid,{auth:'wrong'})).status,401);assert.equal((await call(valid,{method:'GET'})).status,405);});
@@ -54,4 +54,11 @@ test('reports allowlisted Gateway error without forwarding sensitive error messa
 test('distinguishes upstream transport failures',async()=>{
  const r=await call(valid,{env:{AGENT_ENABLE_MODEL:'true'},failure:true});
  assert.equal(r.data.error,'gateway_transport_failed');
+});
+
+test('storage check requires authorization and returns only explicit booleans',async()=>{
+ let count=0;const storageCheck=async()=>{count++;return {configured:true,write:true,read:true,delete:true,ttl:true,secret:'not returned'};};
+ const denied=await call({action:'storage_check'},{auth:'wrong',storageCheck});assert.equal(denied.status,401);assert.equal(count,0);
+ const ok=await call({action:'storage_check',path:'user-controlled'},{storageCheck});assert.equal(ok.status,200);assert.equal(count,1);
+ assert.deepEqual(ok.data.storage,{configured:true,write:true,read:true,delete:true,ttl:true});assert.equal(ok.calls.length,0);
 });

@@ -22,13 +22,14 @@ let credential='',busy=false,connected=false,generation=0,controller=null;
 function clearResults(){
   $('capabilities').textContent='Neověřeno.';
   $('telegram').textContent='Neověřeno.';
+  $('storage').textContent='Neověřeno.';
   $('draft').value='';
   $('facts').value='';$('draft-status').textContent='Žádný návrh nebyl vytvořen.';
   $('review').checked=false;
   $('copy').disabled=true;
 }
 function updateButtons(){
-  for(const id of ['verify','telegram-check','generate'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
+  for(const id of ['verify','telegram-check','storage-check','generate'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
   $('unlock').disabled=busy;
   $('copy').disabled=busy||!connected||!$('draft').value||!$('review').checked;
 }
@@ -80,6 +81,14 @@ $('telegram-check').addEventListener('click',async()=>{
     $('telegram').textContent=['Bot: @'+(d.bot||'neznámý'),'Kanál: @'+(d.channel||'neznámý'),'ID: '+d.channel_id,'Role: '+d.status,'Oprávnění publikovat: '+yes(d.can_post),'Oprávnění upravovat: '+yes(d.can_edit),'Oprávnění mazat: '+yes(d.can_delete),'Existující webhook: '+yes(d.webhook_configured),'Čekající události: '+d.pending_updates].join('\\n');
   }catch(e){$('telegram').textContent=e.message||'Kontrola selhala.';}
 });
+$('storage-check').addEventListener('click',async()=>{
+  $('storage').textContent='Probíhá test soukromého úložiště…';
+  try{
+    const d=await request({action:'storage_check'});if(!d)return;
+    const s=d.storage, yes=x=>x?'OK':'NEOVĚŘENO';
+    $('storage').textContent=['Konfigurace: '+yes(s.configured),'Zápis: '+yes(s.write),'Čtení a kontrola obsahu: '+yes(s.read),'Automatická expirace testu: '+yes(s.ttl),'Odstranění testovacího záznamu: '+yes(s.delete),s.configured&&s.write&&s.read&&s.ttl&&s.delete?'Test úspěšný.':'Test není úplný.'].join('\\n');
+  }catch(e){$('storage').textContent=e.message||'Test selhal.';}
+});
 $('draft-form').addEventListener('submit',async e=>{
   e.preventDefault();if(busy)return;
   const facts=$('facts').value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
@@ -101,10 +110,11 @@ lock();
 `;
 function page(nonce){
 return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Road2Profit Agent Control Center</title><style nonce="${nonce}">${styles}</style><script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script><script defer src="/_vercel/insights/script.js"></script></head>
-<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.1 · bezpečná diagnostika a příprava návrhů</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování ani změny webhooku.</p></header>
+<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.2 · bezpečná diagnostika a příprava návrhů</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování ani změny webhooku.</p></header>
 <section><h2>Přístup správce</h2><form id="login" autocomplete="off"><label for="secret">Přístupový klíč agenta</label><input id="secret" type="password" autocomplete="off" spellcheck="false" required minlength="32" maxlength="256"><div class="actions"><button id="unlock" type="submit">Ověřit a odemknout</button><button id="lock" type="button" class="secondary">Uzamknout</button></div></form><p id="auth-status" class="status" role="status">Uzamčeno.</p><small>Klíč se neukládá v prohlížeči. Po 15 minutách nečinnosti se rozhraní uzamkne. Používej pouze na autorizované adrese Vercelu.</small></section>
 <div id="workspace" hidden><div class="columns"><section><h2>AI agent</h2><pre id="capabilities" role="status">Neověřeno.</pre><button id="verify" type="button">Obnovit konfiguraci</button></section>
 <section><h2>Telegram diagnostika</h2><p class="muted">Pouze čtení identity, kanálu, oprávnění a stavu webhooku.</p><pre id="telegram" role="status">Neověřeno.</pre><button id="telegram-check" type="button">Ověřit Telegram</button></section></div>
+<section><h2>Privátní úložiště</h2><p class="muted">Test vytvoří jediný náhodný zkušební záznam, ověří jeho obsah a expiraci a pokusí se ho odstranit. Může čerpat operace Blob Storage; nepoužívá AI model ani Telegram.</p><pre id="storage" role="status">Neověřeno.</pre><button id="storage-check" type="button">Ověřit úložiště</button></section>
 <section><h2>Redakční návrh</h2><p class="muted">Zadej ověřené skutečnosti. Nevkládej osobní údaje, hesla ani tokeny. Generování může čerpat rozpočet AI Gateway.</p><form id="draft-form"><label for="language">Jazyk</label><select id="language"><option value="cs">Čeština</option><option value="en">English</option></select><label for="topic">Typ návrhu</label><select id="topic"><option value="technical_update">Technická aktualizace</option><option value="project_update">Faktická aktualizace projektu</option><option value="community_rules">Pravidla komunity</option><option value="risk_notice">Informace o rizicích</option></select><label for="facts">Ověřené skutečnosti (1–8 řádků)</label><textarea id="facts" maxlength="2407" required></textarea><div class="actions"><button id="generate" type="submit">Vytvořit návrh</button></div></form>
 <label for="draft">Návrh k ruční kontrole</label><textarea id="draft" maxlength="1200"></textarea><label><input id="review" type="checkbox" class="check"> Text jsem zkontroloval</label><div class="actions"><button id="copy" type="button" class="secondary" disabled>Zkopírovat návrh</button></div><p id="draft-status" class="status" role="status">Žádný návrh nebyl vytvořen.</p></section></div>
 <footer><small>Road2Profit dokumentuje osobní experiment, nikoliv způsob výdělku. 18+; hazard může vést ke ztrátě peněz a závislosti.</small></footer></main><script nonce="${nonce}">${script}</script></body></html>`;

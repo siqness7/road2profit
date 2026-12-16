@@ -1,6 +1,7 @@
 'use strict';
 const { timingSafeEqual } = require('node:crypto');
 const { makeHandler: makeTelegramHandler } = require('./telegram.js');
+const { checkStorage } = require('../lib/storage-check.cjs');
 
 const policy = [
   'You are the Road2Profit editorial assistant. Create a neutral factual draft only, not a published message.',
@@ -17,7 +18,7 @@ function authorized(header, key) {
   const a = Buffer.from(header), b = Buffer.from('Bearer ' + key);
   return a.length === b.length && timingSafeEqual(a,b);
 }
-function makeHandler({env=process.env,fetcher=globalThis.fetch}={}) {
+function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=checkStorage}={}) {
   return async function handler(req,res) {
     res.setHeader('Cache-Control','no-store');
     if(req.method!=='POST'){
@@ -36,6 +37,10 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch}={}) {
     if(body.action==='status'){
       const diagnostic=makeTelegramHandler({env:{...env,TELEGRAM_CONTROL_SECRET:env.AGENT_CONTROL_SECRET,TELEGRAM_ENABLE_SEND:'false'},fetcher});
       return diagnostic({method:'POST',headers:{authorization:req.headers.authorization},body:{action:'status'}},res);
+    }
+    if(body.action==='storage_check'){
+      const d=await storageCheck(env);
+      return res.status(200).json({ok:true,storage:{configured:d.configured===true,write:d.write===true,read:d.read===true,delete:d.delete===true,ttl:d.ttl===true}});
     }
     if(body.action==='capabilities'){
       return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:false});
