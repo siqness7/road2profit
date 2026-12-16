@@ -48,6 +48,13 @@ async function request(payload){
     let data;try{data=await response.json()}catch{throw new Error('Odpověď serveru není dostupná. Ověř přihlášení do Vercelu.')}
     if(!response.ok||!data.ok){
       const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.'};
+      if(data.error==='gateway_request_failed'){
+        const codeMessages={customer_verification_required:'Vercel vyžaduje ověření platební metody.',insufficient_funds:'AI Gateway nemá dostupné kredity.',quota_for_entity_exceeded:'Byl dosažen limit čerpání.',model_not_available:'Model není pro účet dostupný.',model_not_found:'Model nebyl nalezen.',rate_limit_exceeded:'Překročen limit požadavků.',invalid_api_key:'Autentizace AI Gateway selhala.',unauthorized:'Autentizace AI Gateway selhala.',invalid_request_error:'AI Gateway odmítla parametry požadavku.',forbidden:'Přístup byl odmítnut.'};
+        const status=Number.isInteger(data.gateway_status)&&data.gateway_status>=400&&data.gateway_status<=599?' HTTP '+data.gateway_status+'.':'';
+        const code=Object.prototype.hasOwnProperty.call(codeMessages,data.gateway_code)?' '+codeMessages[data.gateway_code]+' ('+data.gateway_code+')':'';
+        throw new Error('AI Gateway odmítla požadavek.'+status+code);
+      }
+      if(data.error==='gateway_transport_failed')throw new Error('AI Gateway: síťová chyba, timeout nebo nečitelná odpověď.');
       throw new Error(known[data.error]||'Požadavek nebyl úspěšný.');
     }
     return data;
@@ -93,7 +100,7 @@ setInterval(()=>{if(credential&&Date.now()-lastActive>15*60*1000)lock();},15000)
 lock();
 `;
 function page(nonce){
-return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Road2Profit Agent Control Center</title><style nonce="${nonce}">${styles}</style></head>
+return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Road2Profit Agent Control Center</title><style nonce="${nonce}">${styles}</style><script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script><script defer src="/_vercel/insights/script.js"></script></head>
 <body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.1 · bezpečná diagnostika a příprava návrhů</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování ani změny webhooku.</p></header>
 <section><h2>Přístup správce</h2><form id="login" autocomplete="off"><label for="secret">Přístupový klíč agenta</label><input id="secret" type="password" autocomplete="off" spellcheck="false" required minlength="32" maxlength="256"><div class="actions"><button id="unlock" type="submit">Ověřit a odemknout</button><button id="lock" type="button" class="secondary">Uzamknout</button></div></form><p id="auth-status" class="status" role="status">Uzamčeno.</p><small>Klíč se neukládá v prohlížeči. Po 15 minutách nečinnosti se rozhraní uzamkne. Používej pouze na autorizované adrese Vercelu.</small></section>
 <div id="workspace" hidden><div class="columns"><section><h2>AI agent</h2><pre id="capabilities" role="status">Neověřeno.</pre><button id="verify" type="button">Obnovit konfiguraci</button></section>

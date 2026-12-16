@@ -5,12 +5,14 @@
   "private": true,
   "scripts": {
     "lint:php": "php -l wordpress/road2profit-dashboard/road2profit-dashboard.php",
-    "lint:js": "node --check wordpress/road2profit-dashboard/dashboard.js"
+    "lint:js": "node --check wordpress/road2profit-dashboard/dashboard.js",
+    "check": "node --check api/agent.js && node --check api/control-center.js && node --check api/telegram.js"
   },
   "dependencies": {
+    "@vercel/analytics": "^1.4.1",
     "@vercel/speed-insights": "^1.0.12"
   },
   "engines": {
-    "node": ">=14"
+    "node": ">=18"
   }
 }

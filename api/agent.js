@@ -46,20 +46,34 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch}={}) {
       return res.status(400).json({ok:false,error:'invalid_draft_input'});
     if(env.AGENT_ENABLE_MODEL!=='true')
       return res.status(403).json({ok:false,error:'model_disabled'});
-    const credential=env.VERCEL_OIDC_TOKEN;
+    // Vercel Functions receive the short-lived OIDC token in the request header.
+    // The environment variable is available in builds and local development.
+    const runtimeToken=req.headers['x-vercel-oidc-token'];
+    const credential=typeof runtimeToken==='string'&&runtimeToken.trim()?runtimeToken:env.VERCEL_OIDC_TOKEN;
     if(!credential)return res.status(503).json({ok:false,error:'gateway_not_configured'});
     try{
       const response=await fetcher('https://ai-gateway.vercel.sh/v1/chat/completions',{
         method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},
         body:JSON.stringify({model:'openai/gpt-5.4-mini',messages:[{role:'system',content:policy},{role:'user',content:JSON.stringify({language:body.language,topic:body.topic,facts:body.facts})}],max_completion_tokens:800,stream:false}),redirect:'error',signal:AbortSignal.timeout(20000)
       });
-      if(!response.ok)return res.status(502).json({ok:false,error:'gateway_request_failed',gateway_status:response.status});
+      if(!response.ok){
+        // Only expose explicitly recognized error identifiers; upstream messages can contain sensitive data.
+        const allowed=new Set(['customer_verification_required','insufficient_funds','quota_for_entity_exceeded','model_not_available','model_not_found','rate_limit_exceeded','invalid_api_key','unauthorized','invalid_request_error','forbidden']);
+        let gatewayCode;
+        try{
+          const payload=await response.json();
+          gatewayCode=[payload?.error?.code,payload?.error?.type,payload?.code,payload?.type].find(x=>typeof x==='string'&&allowed.has(x));
+        }catch{}
+        console.warn('AI Gateway rejected request',{status:response.status,code:gatewayCode||'unclassified'});
+        return res.status(502).json({ok:false,error:'gateway_request_failed',gateway_status:response.status,...(gatewayCode?{gateway_code:gatewayCode}:{})});
+      }
       const data=await response.json(),draft=data?.choices?.[0]?.message?.content;
       if(typeof draft!=='string'||!draft.trim()||draft.length>1200)
         return res.status(502).json({ok:false,error:'invalid_model_output'});
       return res.status(200).json({ok:true,draft:draft.trim(),requires_human_review:true,published:false});
     }catch{
-      return res.status(502).json({ok:false,error:'gateway_request_failed'});
+      console.warn('AI Gateway request failed before a usable response');
+      return res.status(502).json({ok:false,error:'gateway_transport_failed'});
     }
   };
 }
