@@ -1,0 +1,29 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {makeHandler}=require('../api/agent.js');
+const secret='test-credential-'.repeat(3);
+const valid={action:'draft',language:'en',topic:'technical_update',facts:['The dashboard is available.']};
+async function call(body,opts={}){
+  const calls=[];
+  const env={AGENT_CONTROL_SECRET:secret,VERCEL_OIDC_TOKEN:'synthetic-oidc',TELEGRAM_BOT_API:'123:fake',TELEGRAM_CHAT_ID:'@examplechannel',...opts.env};
+  const fetcher=async(url,request)=>{
+    calls.push({url,request});
+    if(opts.failure)throw new Error('redacted');
+    if(url.includes('ai-gateway'))return {ok:true,json:async()=>({choices:[{message:{content:opts.output??'The dashboard is available.'}}]})};
+    const method=url.split('/').pop();
+    const data={getMe:{id:42,username:'examplebot'},getChat:{id:-100123,type:'channel',username:'examplechannel'},getChatMember:{status:'administrator',can_post_messages:true},getWebhookInfo:{url:'https://existing.example',pending_update_count:0}};
+    return {ok:true,json:async()=>({ok:true,result:data[method]})};
+  };
+  const result={};
+  const res={setHeader(){},status(n){result.status=n;return this;},json(data){result.data=data;return this;}};
+  await makeHandler({env,fetcher})({method:opts.method||'POST',headers:{authorization:opts.auth??'Bearer '+secret},body},res);
+  return {...result,calls};
+}
+test('rejects unauthorized and non-POST',async()=>{assert.equal((await call(valid,{auth:'wrong'})).status,401);assert.equal((await call(valid,{method:'GET'})).status,405);});
+test('model disabled by default',async()=>{const r=await call(valid);assert.equal(r.status,403);assert.equal(r.calls.length,0);});
+test('validates input and disallows write commands',async()=>{for(const b of [{action:'send'},{action:'delete'},{action:'setWebhook'},{...valid,language:'other'},{...valid,facts:['x'.repeat(301)]}]){const r=await call(b);assert.equal(r.status,400);assert.equal(r.calls.length,0);}});
+test('returns a reviewable draft, never sends Telegram requests',async()=>{const r=await call(valid,{env:{AGENT_ENABLE_MODEL:'true'}});assert.equal(r.status,200);assert.equal(r.data.published,false);assert.equal(r.data.requires_human_review,true);assert.equal(r.calls.length,1);assert.equal(r.calls[0].url,'https://ai-gateway.vercel.sh/v1/chat/completions');const b=JSON.parse(r.calls[0].request.body);assert.equal(b.max_completion_tokens,800);assert.equal(b.model,'openai/gpt-5.4-mini');assert.equal(JSON.stringify(b).includes('123:fake'),false);assert.equal(JSON.stringify(b).includes(secret),false);});
+test('status only reads and cannot be changed by input',async()=>{const r=await call({action:'status',text:'not sent',chat_id:'@other'});assert.equal(r.status,200);assert.deepEqual(r.calls.map(c=>c.url.split('/').pop()),['getMe','getChat','getChatMember','getWebhookInfo']);});
+test('capabilities require no external request',async()=>{const r=await call({action:'capabilities'});assert.equal(r.data.publishing,false);assert.equal(r.calls.length,0);});
+test('invalid model output or upstream failures fail closed',async()=>{assert.equal((await call(valid,{env:{AGENT_ENABLE_MODEL:'true'},output:'x'.repeat(1201)})).status,502);assert.equal((await call(valid,{env:{AGENT_ENABLE_MODEL:'true'},failure:true})).status,502);});
