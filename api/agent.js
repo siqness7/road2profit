@@ -46,7 +46,10 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch}={}) {
       return res.status(400).json({ok:false,error:'invalid_draft_input'});
     if(env.AGENT_ENABLE_MODEL!=='true')
       return res.status(403).json({ok:false,error:'model_disabled'});
-    const credential=env.VERCEL_OIDC_TOKEN;
+    // Vercel Functions receive the short-lived OIDC token in the request header.
+    // The environment variable is available in builds and local development.
+    const runtimeToken=req.headers['x-vercel-oidc-token'];
+    const credential=typeof runtimeToken==='string'&&runtimeToken.trim()?runtimeToken:env.VERCEL_OIDC_TOKEN;
     if(!credential)return res.status(503).json({ok:false,error:'gateway_not_configured'});
     try{
       const response=await fetcher('https://ai-gateway.vercel.sh/v1/chat/completions',{
