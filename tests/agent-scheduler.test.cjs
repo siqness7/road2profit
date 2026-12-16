@@ -73,7 +73,7 @@ test('observer production gates block missing review, preview, reused key, and m
  }
  for(const mode of [2,3]){const x=setup(arm);await x.g.change(settings(mode));await assert.rejects(x.g.schedulerSettings(plan(true)),/scheduler_disabled/);}
 });
-test('one authorized tick executes both due tasks, atomically records health, and never invokes AI',async()=>{
+test('one authorized due tick shares a memory scan and atomically records health without AI',async()=>{
  const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});
  await x.g.change(settings(1));await x.g.resourceSnapshot({action:'resource_snapshot',confirm:true,simple:140,advanced:53});await x.g.schedulerSettings({action:'scheduler_settings',confirm:true,enabled:true,intervals:{observe:15,diagnostics:360}});
  const fetcher=async url=>{assert.match(url,/getWebhookInfo$/);return {ok:true,json:async()=>({ok:true,result:{url:'https://road2profit.vercel.app/api/telegram-webhook',pending_update_count:0,allowed_updates:['channel_post','edited_channel_post'],max_connections:1}})};};
@@ -116,4 +116,27 @@ test('snapshot input is explicit and emergency stop blocks writing it',async()=>
  assert.equal((await call({action:'resource_snapshot',confirm:true,simple:-1,advanced:2})).status,400);
  await x.g.change({action:'governance_stop',confirm:true});assert.equal((await call({action:'resource_snapshot',confirm:true,simple:1,advanced:2})).status,403);
  assert.equal((await call({action:'resource_status'})).status,200);
+});
+
+test('provider configuration uses one GET path timer at Hobby cadence, no legacy cron',()=>{
+ const config=require('../vercel.json'),template=require('../docs/observer-schedules.vercel.json');
+ assert.deepEqual(config,template);
+ assert.equal(config.crons,undefined);
+ assert.deepEqual(Object.keys(config.schedules),['road2profit-observer']);
+ assert.deepEqual(config.schedules['road2profit-observer'],{schedule:'*/15 * * * *',path:'/api/scheduler-tick',requestMethod:'GET'});
+});
+test('registered provider ticks with armed environment remain inert until explicit application opt-in',async()=>{
+ const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});
+ await x.g.change(settings());await x.g.resourceSnapshot({action:'resource_snapshot',confirm:true,simple:140,advanced:53});
+ await x.g.observerPrepare({action:'observer_prepare',confirm:true});
+ const handler=makeHandler({env:x.config,governance:x.g,memorySdk:x.sdk,fetcher:async()=>{throw Error('unexpected network');}});
+ async function tick(){
+  const out={},before=x.state(),count=x.calls.length;
+  await handler({method:'GET',headers:{authorization:'Bearer '+x.config.CRON_SECRET}},{setHeader(){},status(n){out.status=n;return this;},json(data){out.data=data;return this;}});
+  assert.equal(out.status,200);assert.equal(out.data.skipped,'scheduler_disabled');
+  assert.equal(x.state(),before);assert.deepEqual(x.calls.slice(count),[['get',PATH]]);
+ }
+ await tick();await x.g.change(settings(1));await tick();
+ assert.equal((await x.g.schedulerStatus()).enabled,false);assert.equal((await x.g.resourceStatus()).runs,0);
+ assert.equal((await x.g.status()).used,0);
 });

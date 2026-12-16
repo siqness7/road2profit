@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "road2profit-observer": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/scheduler-tick",
+      "requestMethod": "GET"
+    }
+  }
+}
