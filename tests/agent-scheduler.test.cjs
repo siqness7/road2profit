@@ -11,7 +11,7 @@ function setup(extra={}){
  let state=null,version=0,clock=now;const calls=[];const config={...env,...extra};
  const events=[{version:1,chat_id:channel,update_id:1,event_type:'channel_post',message_id:7,date:1700000000,text:'secret event body'},{version:1,chat_id:channel,update_id:2,event_type:'edited_channel_post',message_id:7,date:1700000000,edit_date:1700000010,text:'edited'}];
  const sdk={get:async(path,o)=>{calls.push(['get',path]);if(path===PATH){if(!state)return null;return {statusCode:200,stream:new Response(state).body,blob:{pathname:path,size:Buffer.byteLength(state),etag:String(version)}};}const e=events.find(e=>path===prefix+e.update_id+'.json');if(!e)return null;const t=JSON.stringify(e);return {statusCode:200,stream:new Response(t).body,blob:{pathname:path,size:Buffer.byteLength(t),uploadedAt:new Date(now-1000)}};},
- put:async(path,next,o)=>{assert.equal(path,PATH);assert.equal(o.access,'private');if(state!==null&&(!o.allowOverwrite||o.ifMatch!==String(version)))throw Error('conflict');if(state===null&&o.allowOverwrite)throw Error('conflict');state=next;version++;return {etag:String(version)};},
+ put:async(path,next,o)=>{calls.push(['put',path]);assert.equal(path,PATH);assert.equal(o.access,'private');if(state!==null&&(!o.allowOverwrite||o.ifMatch!==String(version)))throw Error('conflict');if(state===null&&o.allowOverwrite)throw Error('conflict');state=next;version++;return {etag:String(version)};},
  list:async(o)=>{calls.push(['list',o.prefix]);assert.equal(o.prefix,prefix);return {blobs:events.map(e=>({pathname:prefix+e.update_id+'.json'})),hasMore:false};}};
  const g=makeGovernance({env:config,sdk,clock:()=>clock});
  const fetcher=async(url)=>{calls.push(['network',url.split('/').pop()]);assert.match(url,/getWebhookInfo$/);return {ok:true,json:async()=>({ok:true,result:{url:'https://road2profit.vercel.app/api/telegram-webhook',pending_update_count:0}})};};
@@ -41,8 +41,8 @@ test('emergency stop, memory permission, publishing flag and CAS lease block wor
 });
 test('scheduled mode requires independent arming, explicit saved plan and due time',async()=>{
  const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});await assert.rejects(x.g.schedulerSettings(plan(true)),/scheduler_disabled/);
- await x.g.change(settings(1));await x.g.schedulerSettings(plan(true));assert.equal((await x.g.schedulerStatus()).effective,true);
- assert.equal((await x.run(undefined,'scheduled')).run.task,'observe');assert.equal((await x.run(undefined,'scheduled')).run.task,'diagnostics');assert.equal((await x.run(undefined,'scheduled')).skipped,'not_due');x.advance(3600000);assert.equal((await x.run(undefined,'scheduled')).run.task,'observe');
+ await x.g.change(settings(1));await x.g.resourceSnapshot({action:'resource_snapshot',confirm:true,simple:140,advanced:53});await x.g.schedulerSettings(plan(true));assert.equal((await x.g.schedulerStatus()).effective,true);
+ assert.equal((await x.run(undefined,'scheduled')).run.task,'diagnostics');assert.equal((await x.run(undefined,'scheduled')).skipped,'not_due');x.advance(86400000);assert.equal((await x.run(undefined,'scheduled')).run.task,'diagnostics');
  await x.g.change(settings(0));assert.equal((await x.g.schedulerStatus()).enabled,false);await assert.rejects(x.run(undefined,'scheduled'),/scheduler_disabled/);
 });
 test('admin and clock endpoints enforce credentials and manual confirmation',async()=>{
@@ -75,13 +75,13 @@ test('observer production gates block missing review, preview, reused key, and m
 });
 test('one authorized tick executes both due tasks, atomically records health, and never invokes AI',async()=>{
  const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});
- await x.g.change(settings(1));await x.g.schedulerSettings({action:'scheduler_settings',confirm:true,enabled:true,intervals:{observe:15,diagnostics:360}});
+ await x.g.change(settings(1));await x.g.resourceSnapshot({action:'resource_snapshot',confirm:true,simple:140,advanced:53});await x.g.schedulerSettings({action:'scheduler_settings',confirm:true,enabled:true,intervals:{observe:15,diagnostics:360}});
  const fetcher=async url=>{assert.match(url,/getWebhookInfo$/);return {ok:true,json:async()=>({ok:true,result:{url:'https://road2profit.vercel.app/api/telegram-webhook',pending_update_count:0,allowed_updates:['channel_post','edited_channel_post'],max_connections:1}})};};
  const h=makeHandler({env:x.config,governance:x.g,memorySdk:x.sdk,fetcher});
  async function invoke(){const out={};await h({method:'GET',headers:{authorization:'Bearer '+x.config.CRON_SECRET}},{setHeader(){},status(n){out.status=n;return this;},json(data){out.data=data;return this;}});return out;}
- const a=await invoke();assert.equal(a.status,200);assert.deepEqual(a.data.runs.map(r=>r.task),['observe','diagnostics']);
+ const a=await invoke();assert.equal(a.status,200);assert.deepEqual(a.data.runs.map(r=>r.task),['diagnostics']);assert.equal((await x.g.schedulerStatus()).seen_count,2);assert.equal(x.calls.filter(c=>c[0]==='list').length,1);
  const m=await x.g.monitoringStatus();assert.equal(m.history.length,1);assert.equal(m.latest.memory,'ok');assert.equal(m.latest.webhook,'managed');assert.equal(m.governance.used,0);assert.equal(JSON.stringify(m).includes('secret event body'),false);
- const before=x.state();const b=await invoke();assert.equal(b.data.runs.length,0);assert.equal(x.state(),before);
+ const before=x.state(),count=x.calls.length;const b=await invoke();assert.equal(b.data.runs.length,0);assert.equal(x.state(),before);assert.deepEqual(x.calls.slice(count),[['get',PATH]]);
  await x.g.change({action:'governance_stop',confirm:true});const c=await invoke();assert.equal(c.data.skipped,'scheduler_stopped');assert.equal((await x.g.schedulerStatus()).enabled,false);
 });
 test('UTC interval slots avoid skipping tasks because of different dispatch jitter',()=>{
@@ -89,4 +89,31 @@ test('UTC interval slots avoid skipping tasks because of different dispatch jitt
  const s=fresh(),t=Date.UTC(2026,11,16,12,14,59);s.last.observe=t;s.last.diagnostics=t;
  assert.equal(due(s,t+1000,'observe'),'observe');
  assert.equal(due(s,t+1000,'diagnostics'),null);
+});
+
+test('resource gate blocks activation without snapshot, and scheduled work after stale or high usage; manual still works',async()=>{
+ const x=setup({AGENT_SCHEDULER_ENABLED:'true',AGENT_OBSERVER_HISTORY_REVIEWED:'true',VERCEL_ENV:'production',CRON_SECRET:'c'.repeat(64)});
+ await x.g.change(settings(1));await assert.rejects(x.g.schedulerSettings(plan(true)),/resource_budget_blocked/);
+ await x.g.resourceSnapshot({action:'resource_snapshot',confirm:true,simple:140,advanced:53});
+ await assert.rejects(x.g.schedulerSettings({action:'scheduler_settings',confirm:true,enabled:true,intervals:{observe:15,diagnostics:15}}),/resource_budget_blocked/);
+ await x.g.schedulerSettings(plan(true));x.advance(8*86400000);
+ const before=x.calls.length;await assert.rejects(x.run(undefined,'scheduled'),/resource_budget_blocked/);assert.deepEqual(x.calls.slice(before),[['get',PATH]]);
+ await x.g.resourceSnapshot({action:'resource_snapshot',confirm:true,simple:140,advanced:1498});
+ await assert.rejects(x.run(undefined,'scheduled'),/resource_budget_blocked/);
+ assert.equal((await x.run('observe')).run.status,'ok');assert.equal((await x.g.resourceStatus()).runs,0);
+});
+test('rolling model reserves 120 combined batches and rejects excess without resetting after provider refresh',()=>{
+ const r=require('../lib/resource-state.cjs'),s=r.fresh(),t=Date.UTC(2026,11,1);
+ for(let i=0;i<120;i++){const n=t+i*21600000;if(i%24===0)assert.ok(r.setSnapshot(s,{action:'resource_snapshot',confirm:true,simple:140,advanced:53},n));assert.ok(r.reserve(s,n));}
+ const v=r.view(s,t+119*21600000);assert.equal(v.runs,120);assert.deepEqual(v.projected,{simple:6220,advanced:653});assert.equal(v.limit.advanced,1500);
+ assert.ok(r.setSnapshot(s,{action:'resource_snapshot',confirm:true,simple:7400,advanced:53},t+119*21600000));assert.equal(r.reserve(s,t+119*21600000),false);
+ assert.equal(r.view(s,t+119*21600000).runs,120);
+ r.prune(s,t+61*86400000);assert.equal(s.days.length,0);
+});
+test('snapshot input is explicit and emergency stop blocks writing it',async()=>{
+ const x=setup();const call=b=>adminScheduler({body:b,env:x.config,governance:x.g});
+ assert.equal((await call({action:'resource_snapshot',simple:1,advanced:2})).status,400);
+ assert.equal((await call({action:'resource_snapshot',confirm:true,simple:-1,advanced:2})).status,400);
+ await x.g.change({action:'governance_stop',confirm:true});assert.equal((await call({action:'resource_snapshot',confirm:true,simple:1,advanced:2})).status,403);
+ assert.equal((await call({action:'resource_status'})).status,200);
 });

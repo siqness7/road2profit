@@ -12,7 +12,7 @@ function makeHandler({env=process.env,governance=makeGovernance({env}),fetcher=g
   const a=Buffer.from(typeof header==='string'?header:''),b=Buffer.from('Bearer '+env.CRON_SECRET);
   if(a.length!==b.length||!timingSafeEqual(a,b)){logFailure(401,'unauthorized','scheduler_tick');return res.status(401).json({ok:false,error:'unauthorized'});}
   try{const r=await runTick({governance,env,fetcher,memorySdk});return res.status(200).json({ok:true,...r});}
-  catch(e){const x=fail(e);if(['scheduler_disabled','scheduler_stopped','scheduler_busy','scheduler_interrupted'].includes(x.error))return res.status(200).json({ok:true,skipped:x.error});logFailure(x.status,x.error,'scheduler_tick');return res.status(x.status).json({ok:false,error:x.error});}
+  catch(e){const x=fail(e);if(['scheduler_disabled','scheduler_stopped','scheduler_busy','scheduler_interrupted','resource_budget_blocked'].includes(x.error))return res.status(200).json({ok:true,skipped:x.error});logFailure(x.status,x.error,'scheduler_tick');return res.status(x.status).json({ok:false,error:x.error});}
  };
 }
 module.exports=makeHandler();
