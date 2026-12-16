@@ -5,6 +5,7 @@ const { checkStorage } = require('../lib/storage-check.cjs');
 const { webhookAdmin } = require('../lib/webhook-admin.cjs');
 const { listMemory,contextMemory,validSelection,memoryError } = require('../lib/agent-memory.cjs');
 const {makeGovernance,governanceError}=require('../lib/agent-governance.cjs');
+const {adminScheduler}=require('../lib/agent-scheduler.cjs');
 
 const policy = [
   'You are the Road2Profit editorial assistant. Create a neutral factual draft only, not a published message.',
@@ -41,6 +42,10 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     if(body.action==='governance_status'||['governance_settings','governance_stop','governance_resume'].includes(body.action)){
       try{const state=body.action==='governance_status'?await governance.status():await governance.change(body);return res.status(200).json({ok:true,governance:state});}catch(e){return govFail(e);}
     }
+    if(['scheduler_status','scheduler_settings','scheduler_run'].includes(body.action)){
+      const result=await adminScheduler({body,env,governance,fetcher,memorySdk});
+      return res.status(result.status).json(result.data);
+    }
     if(body.action==='status'){
       const diagnostic=makeTelegramHandler({env:{...env,TELEGRAM_CONTROL_SECRET:env.AGENT_CONTROL_SECRET,TELEGRAM_ENABLE_SEND:'false'},fetcher});
       return diagnostic({method:'POST',headers:{authorization:req.headers.authorization},body:{action:'status'}},res);
@@ -60,7 +65,7 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
       return res.status(200).json({ok:true,storage:{configured:d.configured===true,write:d.write===true,read:d.read===true,delete:d.delete===true,ttl:d.ttl===true}});
     }
     if(body.action==='capabilities'){
-      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:'manual_authenticated_only',memory:'read_only_manual_context',governance:'v1'});
+      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:'manual_authenticated_only',memory:'read_only_manual_context',governance:'v1',scheduler:'v1'});
     }
     if(!['draft','draft_prepare'].includes(body.action))
       return res.status(400).json({ok:false,error:'unsupported_action'});
