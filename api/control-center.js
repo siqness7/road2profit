@@ -19,18 +19,21 @@ const script = `
 'use strict';
 const $=id=>document.getElementById(id);
 let credential='',busy=false,connected=false,generation=0,controller=null;
+let memorySelection=new Map(),memoryPage=[],memoryNext=null,memoryQuery='',memoryType='all';
 function clearResults(){
   $('capabilities').textContent='Neověřeno.';
   $('telegram').textContent='Neověřeno.';
   $('storage').textContent='Neověřeno.';
   $('webhook-status').textContent='Neověřeno.';
+  memorySelection.clear();memoryPage=[];memoryNext=null;memoryQuery='';memoryType='all';$('memory-query').value='';$('memory-type').value='all';$('memory-events').replaceChildren();$('memory-status').textContent='Nenačteno.';renderSelection();
   $('draft').value='';
   $('facts').value='';$('draft-status').textContent='Žádný návrh nebyl vytvořen.';
   $('review').checked=false;
   $('copy').disabled=true;
 }
 function updateButtons(){
-  for(const id of ['verify','telegram-check','storage-check','generate','webhook-check','webhook-register','webhook-unregister'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
+  for(const id of ['verify','telegram-check','storage-check','generate','webhook-check','webhook-register','webhook-unregister','memory-search','memory-next','memory-clear'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
+  $('memory-next').disabled=busy||!connected||!memoryNext;
   $('unlock').disabled=busy;
   $('copy').disabled=busy||!connected||!$('draft').value||!$('review').checked;
 }
@@ -49,7 +52,7 @@ async function request(payload){
     if(current!==generation)return null;
     let data;try{data=await response.json()}catch{throw new Error('Odpověď serveru není dostupná. Ověř přihlášení do Vercelu.')}
     if(!response.ok||!data.ok){
-      const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.',external_webhook_conflict:'Jiný webhook je registrován. Nebyl změněn.',webhook_confirmation_required:'Vyžaduje se výslovné potvrzení.',webhook_not_configured:'Konfigurace webhooku není úplná nebo publikování není vypnuté.',webhook_channel_mismatch:'ID kanálu nesouhlasí.',webhook_mutation_unverified:'Výsledek změny nelze potvrdit. Nejprve ověř stav; neopakuj změnu naslepo.'};
+      const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.',invalid_memory_input:'Neplatný výběr paměti nebo chybějící potvrzení.',memory_not_configured:'Paměť není nakonfigurována.',memory_unavailable:'Paměť není dostupná.',memory_invalid_record:'Neplatný záznam paměti.',memory_event_unavailable:'Vybraná událost již není dostupná nebo se změnila. Načti paměť znovu.',memory_context_too_large:'Vybrané události přesahují 6000 znaků.',external_webhook_conflict:'Jiný webhook je registrován. Nebyl změněn.',webhook_confirmation_required:'Vyžaduje se výslovné potvrzení.',webhook_not_configured:'Konfigurace webhooku není úplná nebo publikování není vypnuté.',webhook_channel_mismatch:'ID kanálu nesouhlasí.',webhook_mutation_unverified:'Výsledek změny nelze potvrdit. Nejprve ověř stav; neopakuj změnu naslepo.'};
       if(data.error==='webhook_not_configured'&&data.checks)throw new Error('Registrace zablokována: '+formatWebhookChecks(data.checks));
       if(data.error==='gateway_request_failed'){
         const codeMessages={customer_verification_required:'Vercel vyžaduje ověření platební metody.',insufficient_funds:'AI Gateway nemá dostupné kredity.',quota_for_entity_exceeded:'Byl dosažen limit čerpání.',model_not_available:'Model není pro účet dostupný.',model_not_found:'Model nebyl nalezen.',rate_limit_exceeded:'Překročen limit požadavků.',invalid_api_key:'Autentizace AI Gateway selhala.',unauthorized:'Autentizace AI Gateway selhala.',invalid_request_error:'AI Gateway odmítla parametry požadavku.',forbidden:'Přístup byl odmítnut.'};
@@ -110,14 +113,49 @@ $('storage-check').addEventListener('click',async()=>{
     $('storage').textContent=['Konfigurace: '+yes(s.configured),'Zápis: '+yes(s.write),'Čtení a kontrola obsahu: '+yes(s.read),'Automatická expirace testu: '+yes(s.ttl),'Odstranění testovacího záznamu: '+yes(s.delete),s.configured&&s.write&&s.read&&s.ttl&&s.delete?'Test úspěšný.':'Test není úplný.'].join('\\n');
   }catch(e){$('storage').textContent=e.message||'Test selhal.';}
 });
+function renderSelection(){
+ const chosen=[...memorySelection.values()];
+ $('memory-selected').textContent=chosen.length?chosen.map(e=>'#'+e.update_id+' · '+e.event_type).join('\\n'):'Žádné události vybrány.';
+ $('memory-confirm').checked=false;
+}
+function renderMemory(){
+ const root=$('memory-events');root.replaceChildren();
+ for(const event of memoryPage){
+  const block=document.createElement('div'), label=document.createElement('label'), check=document.createElement('input'), content=document.createElement('pre');
+  check.type='checkbox';check.checked=memorySelection.has(event.update_id);check.disabled=!event.text.trim();
+  label.append(check,document.createTextNode(' '+(event.event_type==='channel_post'?'Nový příspěvek':'Úprava příspěvku')+' · zpráva '+event.message_id+' · '+new Date((event.edit_date||event.date)*1000).toLocaleString('cs-CZ')));
+  content.textContent=event.text||'(bez textu)';
+  check.addEventListener('change',()=>{
+   if(check.checked){if(memorySelection.size>=3){check.checked=false;$('memory-status').textContent='Lze vybrat maximálně 3 události.';return;}memorySelection.set(event.update_id,event);}
+   else memorySelection.delete(event.update_id);
+   renderSelection();
+  });
+  block.append(label,content);root.append(block);
+ }
+}
+async function loadMemory(next){
+ if(busy)return;
+ if(!next){memoryQuery=$('memory-query').value.trim();memoryType=$('memory-type').value;memoryNext=null;memorySelection.clear();renderSelection();}
+ $('memory-status').textContent='Načítám paměť…';
+ try{
+  const d=await request({action:'memory_list',query:memoryQuery,type:memoryType,...(next&&memoryNext?{cursor:memoryNext}:{})});if(!d)return;
+  const m=d.memory;memoryPage=m.events;memoryNext=m.next_cursor;renderMemory();
+  $('memory-status').textContent='Prohledáno na této stránce: '+m.scanned+' · Nalezeno: '+m.events.length+' · Nečitelné: '+m.unreadable+' · Expirované/nedostupné: '+m.expired_or_missing+(m.has_more?' · Další stránka je dostupná.':' · Konec seznamu.');
+ }catch(e){memoryPage=[];memoryNext=null;renderMemory();$('memory-status').textContent=e.message||'Načtení selhalo.';}finally{updateButtons();}
+}
+$('memory-search').addEventListener('click',()=>loadMemory(false));
+$('memory-next').addEventListener('click',()=>loadMemory(true));
+$('memory-clear').addEventListener('click',()=>{memorySelection.clear();renderSelection();renderMemory();});
 $('draft-form').addEventListener('submit',async e=>{
   e.preventDefault();if(busy)return;
   const facts=$('facts').value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
-  if(!facts.length||facts.length>8||facts.some(x=>x.length>300)){$('draft-status').textContent='Zadej 1–8 faktů, každý na samostatný řádek, maximálně 300 znaků.';return;}
+  const items=[...memorySelection.values()].map(e=>({update_id:e.update_id,revision:e.revision}));
+  if(items.length&&!$('memory-confirm').checked){$('draft-status').textContent='Potvrď kontrolu vybraných událostí a jejich předání AI.';return;}
+  if((!facts.length&&!items.length)||facts.length>8||facts.some(x=>x.length>300)){$('draft-status').textContent='Zadej až 8 faktů (max. 300 znaků na řádek) nebo vyber ověřené události.';return;}
   $('draft').value='';$('review').checked=false;$('draft-status').textContent='Generuji návrh…';updateButtons();
   try{
-    const d=await request({action:'draft',language:$('language').value,topic:$('topic').value,facts});if(!d)return;
-    $('draft').value=d.draft;$('draft-status').textContent='Návrh vytvořen. Nebyl publikován.';
+    const d=await request({action:'draft',language:$('language').value,topic:$('topic').value,facts,...(items.length?{memory_items:items,memory_confirm:true}:{})});if(!d)return;
+    $('draft').value=d.draft;$('draft-status').textContent='Návrh vytvořen. Nebyl publikován. Události použité z paměti: '+(d.memory_events_used||0);
   }catch(e){$('draft-status').textContent=e.message||'Generování selhalo.';}finally{updateButtons();}
 });
 $('review').addEventListener('change',updateButtons);
@@ -131,13 +169,14 @@ lock();
 `;
 function page(nonce){
 return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Road2Profit Agent Control Center</title><style nonce="${nonce}">${styles}</style><script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script><script defer src="/_vercel/insights/script.js"></script></head>
-<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.3.1 · podrobná diagnostika webhooku a příprava návrhů</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování. Webhook lze měnit pouze ručně po potvrzení.</p></header>
+<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.4 · Agent Memory System v1.0</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování. Webhook lze měnit pouze ručně po potvrzení.</p></header>
 <section><h2>Přístup správce</h2><form id="login" autocomplete="off"><label for="secret">Přístupový klíč agenta</label><input id="secret" type="password" autocomplete="off" spellcheck="false" required minlength="32" maxlength="256"><div class="actions"><button id="unlock" type="submit">Ověřit a odemknout</button><button id="lock" type="button" class="secondary">Uzamknout</button></div></form><p id="auth-status" class="status" role="status">Uzamčeno.</p><small>Klíč se neukládá v prohlížeči. Po 15 minutách nečinnosti se rozhraní uzamkne. Používej pouze na autorizované adrese Vercelu.</small></section>
 <div id="workspace" hidden><div class="columns"><section><h2>AI agent</h2><pre id="capabilities" role="status">Neověřeno.</pre><button id="verify" type="button">Obnovit konfiguraci</button></section>
 <section><h2>Telegram diagnostika</h2><p class="muted">Pouze čtení identity, kanálu, oprávnění a stavu webhooku.</p><pre id="telegram" role="status">Neověřeno.</pre><button id="telegram-check" type="button">Ověřit Telegram</button></section></div>
 <section><h2>Správa Telegram webhooku</h2><p class="muted">Pouze příspěvky a jejich úpravy z ověřeného kanálu, privátní retence 30 dní. Před registrací ukonči případný jiný příjem událostí. Změny nezahazují čekající události, Telegram je však neuchovává déle než 24 hodin.</p><pre id="webhook-status" role="status">Neověřeno.</pre><div class="actions"><button id="webhook-check" type="button" class="secondary">Ověřit webhook</button><button id="webhook-register" type="button">Registrovat webhook</button><button id="webhook-unregister" type="button" class="secondary">Deaktivovat webhook</button></div></section>
 <section><h2>Privátní úložiště</h2><p class="muted">Test vytvoří jediný náhodný zkušební záznam, ověří jeho obsah a expiraci a pokusí se ho odstranit. Může čerpat operace Blob Storage; nepoužívá AI model ani Telegram.</p><pre id="storage" role="status">Neověřeno.</pre><button id="storage-check" type="button">Ověřit úložiště</button></section>
-<section><h2>Redakční návrh</h2><p class="muted">Zadej ověřené skutečnosti. Nevkládej osobní údaje, hesla ani tokeny. Generování může čerpat rozpočet AI Gateway.</p><form id="draft-form"><label for="language">Jazyk</label><select id="language"><option value="cs">Čeština</option><option value="en">English</option></select><label for="topic">Typ návrhu</label><select id="topic"><option value="technical_update">Technická aktualizace</option><option value="project_update">Faktická aktualizace projektu</option><option value="community_rules">Pravidla komunity</option><option value="risk_notice">Informace o rizicích</option></select><label for="facts">Ověřené skutečnosti (1–8 řádků)</label><textarea id="facts" maxlength="2407" required></textarea><div class="actions"><button id="generate" type="submit">Vytvořit návrh</button></div></form>
+<section><h2>Agent Memory System v1.0</h2><p class="muted">Privátní události z projektového kanálu. Retence 30 dní. Vyhledávání prochází vždy jednu stránku (max. 10 záznamů); výsledky jsou seřazené podle času v rámci stránky. Načítání může čerpat operace Blob Storage.</p><label for="memory-query">Vyhledat text nebo ID</label><input id="memory-query" maxlength="120"><label for="memory-type">Typ události</label><select id="memory-type"><option value="all">Všechny</option><option value="channel_post">Nové příspěvky</option><option value="edited_channel_post">Úpravy příspěvků</option></select><div class="actions"><button id="memory-search" type="button">Načíst / vyhledat</button><button id="memory-next" type="button" class="secondary">Další stránka</button></div><p id="memory-status" role="status">Nenačteno.</p><div id="memory-events"></div><h3>Vybrané události (max. 3)</h3><pre id="memory-selected"></pre><button id="memory-clear" type="button" class="secondary">Zrušit výběr</button><label><input id="memory-confirm" type="checkbox"> Ověřil jsem obsah vybraných událostí, neobsahují osobní údaje ani tajné údaje a souhlasím s jejich předáním AI při tvorbě návrhu.</label></section>
+<section><h2>Redakční návrh</h2><p class="muted">Zadej ověřené skutečnosti. Nevkládej osobní údaje, hesla ani tokeny. Generování může čerpat rozpočet AI Gateway.</p><form id="draft-form"><label for="language">Jazyk</label><select id="language"><option value="cs">Čeština</option><option value="en">English</option></select><label for="topic">Typ návrhu</label><select id="topic"><option value="technical_update">Technická aktualizace</option><option value="project_update">Faktická aktualizace projektu</option><option value="community_rules">Pravidla komunity</option><option value="risk_notice">Informace o rizicích</option></select><label for="facts">Ověřené skutečnosti (0–8 řádků; nebo vybrané události)</label><textarea id="facts" maxlength="2407"></textarea><div class="actions"><button id="generate" type="submit">Vytvořit návrh</button></div></form>
 <label for="draft">Návrh k ruční kontrole</label><textarea id="draft" maxlength="1200"></textarea><label><input id="review" type="checkbox" class="check"> Text jsem zkontroloval</label><div class="actions"><button id="copy" type="button" class="secondary" disabled>Zkopírovat návrh</button></div><p id="draft-status" class="status" role="status">Žádný návrh nebyl vytvořen.</p></section></div>
 <footer><small>Road2Profit dokumentuje osobní experiment, nikoliv způsob výdělku. 18+; hazard může vést ke ztrátě peněz a závislosti.</small></footer></main><script nonce="${nonce}">${script}</script></body></html>`;
 }
