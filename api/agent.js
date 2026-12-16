@@ -6,6 +6,7 @@ const { webhookAdmin } = require('../lib/webhook-admin.cjs');
 const { listMemory,contextMemory,validSelection,memoryError } = require('../lib/agent-memory.cjs');
 const {makeGovernance,governanceError}=require('../lib/agent-governance.cjs');
 const {adminScheduler}=require('../lib/agent-scheduler.cjs');
+const {adminMonitoring,logFailure}=require('../lib/agent-monitoring.cjs');
 
 const policy = [
   'You are the Road2Profit editorial assistant. Create a neutral factual draft only, not a published message.',
@@ -29,8 +30,9 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
       res.setHeader('Allow','POST');
       return res.status(405).json({ok:false,error:'method_not_allowed'});
     }
-    if(!authorized(req.headers.authorization,env.AGENT_CONTROL_SECRET))
-      return res.status(401).json({ok:false,error:'unauthorized'});
+    if(!authorized(req.headers.authorization,env.AGENT_CONTROL_SECRET)){
+      logFailure(401,'unauthorized','unknown');return res.status(401).json({ok:false,error:'unauthorized'});
+    }
     let body;
     try{
       body=typeof req.body==='string'?JSON.parse(req.body):req.body;
@@ -38,12 +40,16 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     }catch{
       return res.status(400).json({ok:false,error:'invalid_body'});
     }
-    const govFail=e=>{const x=governanceError(e);return res.status(x.status).json({ok:false,error:x.error,...(x.stage?{stage:x.stage}:{})});};
+    const govFail=e=>{const x=governanceError(e);logFailure(x.status,x.error,body.action);return res.status(x.status).json({ok:false,error:x.error,...(x.stage?{stage:x.stage}:{})});};
     if(body.action==='governance_status'||['governance_settings','governance_stop','governance_resume'].includes(body.action)){
       try{const state=body.action==='governance_status'?await governance.status():await governance.change(body);return res.status(200).json({ok:true,governance:state});}catch(e){return govFail(e);}
     }
+    if(['monitoring_status','monitoring_check','monitoring_cost'].includes(body.action)){
+      const result=await adminMonitoring({body,env,governance,fetcher,memorySdk});logFailure(result.status,result.data.error,body.action);
+      return res.status(result.status).json(result.data);
+    }
     if(['scheduler_status','scheduler_settings','scheduler_run'].includes(body.action)){
-      const result=await adminScheduler({body,env,governance,fetcher,memorySdk});
+      const result=await adminScheduler({body,env,governance,fetcher,memorySdk});logFailure(result.status,result.data.error,body.action);
       return res.status(result.status).json(result.data);
     }
     if(body.action==='status'){
@@ -52,20 +58,20 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     }
     if(['webhook_status','webhook_register','webhook_unregister'].includes(body.action)){
       if(body.action!=='webhook_status'&&body.confirm===true){try{await governance.authorizeWebhook(body.action);}catch(e){return govFail(e);}}
-      const result=await webhookAdmin({body,env,fetcher});
+      const result=await webhookAdmin({body,env,fetcher});logFailure(result.status,result.data.error,body.action);
       return res.status(result.status).json(result.data);
     }
     if(body.action==='memory_list'){
       try{await governance.checkMemory();}catch(e){return govFail(e);}
       try{return res.status(200).json({ok:true,memory:await listMemory({body,env,sdk:memorySdk})});}
-      catch(e){const x=memoryError(e);return res.status(x.status).json({ok:false,error:x.error});}
+      catch(e){const x=memoryError(e);logFailure(x.status,x.error,body.action);return res.status(x.status).json({ok:false,error:x.error});}
     }
     if(body.action==='storage_check'){
       const d=await storageCheck(env);
       return res.status(200).json({ok:true,storage:{configured:d.configured===true,write:d.write===true,read:d.read===true,delete:d.delete===true,ttl:d.ttl===true}});
     }
     if(body.action==='capabilities'){
-      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:'manual_authenticated_only',memory:'read_only_manual_context',governance:'v1',scheduler:'v1'});
+      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:'manual_authenticated_only',memory:'read_only_manual_context',governance:'v1',scheduler:'v1',monitoring:'v1'});
     }
     if(!['draft','draft_prepare'].includes(body.action))
       return res.status(400).json({ok:false,error:'unsupported_action'});
@@ -87,7 +93,7 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     let events;
     if(selected){
       try{events=await contextMemory({items:body.memory_items,env,sdk:memorySdk});}
-      catch(e){const x=memoryError(e);return res.status(x.status).json({ok:false,error:x.error});}
+      catch(e){const x=memoryError(e);logFailure(x.status,x.error,body.action);return res.status(x.status).json({ok:false,error:x.error});}
     }
     try{await governance.reserve(body);}catch(e){return govFail(e);}
     try{
@@ -104,14 +110,15 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
           gatewayCode=[payload?.error?.code,payload?.error?.type,payload?.code,payload?.type].find(x=>typeof x==='string'&&allowed.has(x));
         }catch{}
         console.warn('AI Gateway rejected request',{status:response.status,code:gatewayCode||'unclassified'});
+        logFailure(502,'gateway_request_failed',body.action);
         return res.status(502).json({ok:false,error:'gateway_request_failed',gateway_status:response.status,...(gatewayCode?{gateway_code:gatewayCode}:{})});
       }
       const data=await response.json(),draft=data?.choices?.[0]?.message?.content;
-      if(typeof draft!=='string'||!draft.trim()||draft.length>1200)
-        return res.status(502).json({ok:false,error:'invalid_model_output'});
+      if(typeof draft!=='string'||!draft.trim()||draft.length>1200){logFailure(502,'invalid_model_output',body.action);
+        return res.status(502).json({ok:false,error:'invalid_model_output'});}
       return res.status(200).json({ok:true,draft:draft.trim(),requires_human_review:true,published:false,memory_events_used:events?.length||0});
     }catch{
-      console.warn('AI Gateway request failed before a usable response');
+      console.warn('AI Gateway request failed before a usable response');logFailure(502,'gateway_transport_failed',body.action);
       return res.status(502).json({ok:false,error:'gateway_transport_failed'});
     }
   };
