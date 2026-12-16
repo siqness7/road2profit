@@ -38,7 +38,7 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
     }catch{
       return res.status(400).json({ok:false,error:'invalid_body'});
     }
-    const govFail=e=>{const x=governanceError(e);return res.status(x.status).json({ok:false,error:x.error});};
+    const govFail=e=>{const x=governanceError(e);return res.status(x.status).json({ok:false,error:x.error,...(x.stage?{stage:x.stage}:{})});};
     if(body.action==='governance_status'||['governance_settings','governance_stop','governance_resume'].includes(body.action)){
       try{const state=body.action==='governance_status'?await governance.status():await governance.change(body);return res.status(200).json({ok:true,governance:state});}catch(e){return govFail(e);}
     }
