@@ -10,6 +10,7 @@ async function call(body,opts={}){
   const fetcher=async(url,request)=>{
     calls.push({url,request});
     if(opts.failure)throw new Error('redacted');
+    if(url.includes('ai-gateway')&&opts.gatewayStatus)return {ok:false,status:opts.gatewayStatus,json:async()=>opts.gatewayPayload};
     if(url.includes('ai-gateway'))return {ok:true,json:async()=>({choices:[{message:{content:opts.output??'The dashboard is available.'}}]})};
     const method=url.split('/').pop();
     const data={getMe:{id:42,username:'examplebot'},getChat:{id:-100123,type:'channel',username:'examplechannel'},getChatMember:{status:'administrator',can_post_messages:true},getWebhookInfo:{url:'https://existing.example',pending_update_count:0}};
@@ -41,4 +42,16 @@ test('prefers runtime token and fails closed if credentials are missing',async()
  assert.equal(b.status,503);assert.equal(b.data.error,'gateway_not_configured');assert.equal(b.calls.length,0);
  const c=await call(valid,{auth:'wrong',env:{AGENT_ENABLE_MODEL:'true'},headers:{'x-vercel-oidc-token':'synthetic-runtime-token'}});
  assert.equal(c.status,401);assert.equal(c.calls.length,0);
+});
+
+test('reports allowlisted Gateway error without forwarding sensitive error messages',async()=>{
+ const r=await call(valid,{env:{AGENT_ENABLE_MODEL:'true'},gatewayStatus:403,gatewayPayload:{error:{type:'customer_verification_required',message:'sensitive upstream message'}}});
+ assert.equal(r.status,502);assert.equal(r.data.gateway_status,403);assert.equal(r.data.gateway_code,'customer_verification_required');
+ assert.equal(JSON.stringify(r.data).includes('sensitive upstream message'),false);
+ const b=await call(valid,{env:{AGENT_ENABLE_MODEL:'true'},gatewayStatus:401,gatewayPayload:{error:{code:'private-token-string'}}});
+ assert.equal(b.data.gateway_status,401);assert.equal(b.data.gateway_code,undefined);
+});
+test('distinguishes upstream transport failures',async()=>{
+ const r=await call(valid,{env:{AGENT_ENABLE_MODEL:'true'},failure:true});
+ assert.equal(r.data.error,'gateway_transport_failed');
 });
