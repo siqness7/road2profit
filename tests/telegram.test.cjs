@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { makeHandler } = require('../api/telegram.cjs');
+const { makeHandler } = require('../api/telegram.js');
 const key = 'x'.repeat(32);
 const env = { TELEGRAM_CONTROL_SECRET: key, TELEGRAM_BOT_API: '123:fake', TELEGRAM_CHAT_ID: '@examplechannel' };
 async function call(body, options = {}) {
