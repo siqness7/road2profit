@@ -23,13 +23,14 @@ function clearResults(){
   $('capabilities').textContent='Neověřeno.';
   $('telegram').textContent='Neověřeno.';
   $('storage').textContent='Neověřeno.';
+  $('webhook-status').textContent='Neověřeno.';
   $('draft').value='';
   $('facts').value='';$('draft-status').textContent='Žádný návrh nebyl vytvořen.';
   $('review').checked=false;
   $('copy').disabled=true;
 }
 function updateButtons(){
-  for(const id of ['verify','telegram-check','storage-check','generate'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
+  for(const id of ['verify','telegram-check','storage-check','generate','webhook-check','webhook-register','webhook-unregister'])$(id).disabled=busy||!credential||(id!=='verify'&&!connected);
   $('unlock').disabled=busy;
   $('copy').disabled=busy||!connected||!$('draft').value||!$('review').checked;
 }
@@ -48,7 +49,7 @@ async function request(payload){
     if(current!==generation)return null;
     let data;try{data=await response.json()}catch{throw new Error('Odpověď serveru není dostupná. Ověř přihlášení do Vercelu.')}
     if(!response.ok||!data.ok){
-      const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.'};
+      const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.',external_webhook_conflict:'Jiný webhook je registrován. Nebyl změněn.',webhook_confirmation_required:'Vyžaduje se výslovné potvrzení.',webhook_not_configured:'Konfigurace webhooku není úplná nebo publikování není vypnuté.',webhook_channel_mismatch:'ID kanálu nesouhlasí.',webhook_mutation_unverified:'Výsledek změny nelze potvrdit. Nejprve ověř stav; neopakuj změnu naslepo.'};
       if(data.error==='gateway_request_failed'){
         const codeMessages={customer_verification_required:'Vercel vyžaduje ověření platební metody.',insufficient_funds:'AI Gateway nemá dostupné kredity.',quota_for_entity_exceeded:'Byl dosažen limit čerpání.',model_not_available:'Model není pro účet dostupný.',model_not_found:'Model nebyl nalezen.',rate_limit_exceeded:'Překročen limit požadavků.',invalid_api_key:'Autentizace AI Gateway selhala.',unauthorized:'Autentizace AI Gateway selhala.',invalid_request_error:'AI Gateway odmítla parametry požadavku.',forbidden:'Přístup byl odmítnut.'};
         const status=Number.isInteger(data.gateway_status)&&data.gateway_status>=400&&data.gateway_status<=599?' HTTP '+data.gateway_status+'.':'';
@@ -81,6 +82,21 @@ $('telegram-check').addEventListener('click',async()=>{
     $('telegram').textContent=['Bot: @'+(d.bot||'neznámý'),'Kanál: @'+(d.channel||'neznámý'),'ID: '+d.channel_id,'Role: '+d.status,'Oprávnění publikovat: '+yes(d.can_post),'Oprávnění upravovat: '+yes(d.can_edit),'Oprávnění mazat: '+yes(d.can_delete),'Existující webhook: '+yes(d.webhook_configured),'Čekající události: '+d.pending_updates].join('\\n');
   }catch(e){$('telegram').textContent=e.message||'Kontrola selhala.';}
 });
+function showWebhook(d){
+  const w=d.webhook;
+  const labels={managed:'Registrován pro Road2Profit',external:'Jiný webhook (nebude změněn)',unregistered:'Neregistrován'};
+  $('webhook-status').textContent=[labels[w.state]||'Neznámý stav','Adresa Road2Profit: '+w.expected_url,'Přijímač povolen: '+(w.receiver_enabled?'ano':'ne'),'Čekající události: '+w.pending_updates,'Typy událostí: '+(w.allowed_updates.join(', ')||'nezjištěno'),'Max. spojení: '+(w.max_connections??'nezjištěno'),'Poslední chyba: '+(w.last_error||'nezaznamenána'),'Čas poslední chyby: '+(w.last_error_date?new Date(w.last_error_date*1000).toLocaleString('cs-CZ'):'nezaznamenán'),'Retence: '+w.retention_days+' dní','Automatické publikování: zakázáno'].join('\\n');
+}
+async function manageWebhook(action){
+  if(action!=='webhook_status'&&!window.confirm(action==='webhook_register'?'Registrovat přijímač Road2Profit? Potvrď, že jiná integrace nepřijímá události tohoto bota. Čekající události se nezahodí.':'Deaktivovat pouze webhook Road2Profit? Čekající události se nezahodí. Telegram je ale uchovává nejvýše 24 hodin.'))return;
+  $('webhook-status').textContent='Probíhá požadavek…';
+  try{
+    const d=await request(action==='webhook_status'?{action}:{action,confirm:true});if(d)showWebhook(d);
+  }catch(e){$('webhook-status').textContent=e.message||'Požadavek selhal. Ověř stav.';}
+}
+$('webhook-check').addEventListener('click',()=>manageWebhook('webhook_status'));
+$('webhook-register').addEventListener('click',()=>manageWebhook('webhook_register'));
+$('webhook-unregister').addEventListener('click',()=>manageWebhook('webhook_unregister'));
 $('storage-check').addEventListener('click',async()=>{
   $('storage').textContent='Probíhá test soukromého úložiště…';
   try{
@@ -110,10 +126,11 @@ lock();
 `;
 function page(nonce){
 return `<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Road2Profit Agent Control Center</title><style nonce="${nonce}">${styles}</style><script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script><script defer src="/_vercel/insights/script.js"></script></head>
-<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.2 · bezpečná diagnostika a příprava návrhů</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování ani změny webhooku.</p></header>
+<body><main><header><div class="kicker">ROAD2PROFIT / ADMIN</div><h1>Agent Control Center</h1><p class="muted">v0.3 · diagnostika, správa webhooku a příprava návrhů</p><p class="warning">Režim pouze návrhy. Žádné automatické publikování. Webhook lze měnit pouze ručně po potvrzení.</p></header>
 <section><h2>Přístup správce</h2><form id="login" autocomplete="off"><label for="secret">Přístupový klíč agenta</label><input id="secret" type="password" autocomplete="off" spellcheck="false" required minlength="32" maxlength="256"><div class="actions"><button id="unlock" type="submit">Ověřit a odemknout</button><button id="lock" type="button" class="secondary">Uzamknout</button></div></form><p id="auth-status" class="status" role="status">Uzamčeno.</p><small>Klíč se neukládá v prohlížeči. Po 15 minutách nečinnosti se rozhraní uzamkne. Používej pouze na autorizované adrese Vercelu.</small></section>
 <div id="workspace" hidden><div class="columns"><section><h2>AI agent</h2><pre id="capabilities" role="status">Neověřeno.</pre><button id="verify" type="button">Obnovit konfiguraci</button></section>
 <section><h2>Telegram diagnostika</h2><p class="muted">Pouze čtení identity, kanálu, oprávnění a stavu webhooku.</p><pre id="telegram" role="status">Neověřeno.</pre><button id="telegram-check" type="button">Ověřit Telegram</button></section></div>
+<section><h2>Správa Telegram webhooku</h2><p class="muted">Pouze příspěvky a jejich úpravy z ověřeného kanálu, privátní retence 30 dní. Před registrací ukonči případný jiný příjem událostí. Změny nezahazují čekající události, Telegram je však neuchovává déle než 24 hodin.</p><pre id="webhook-status" role="status">Neověřeno.</pre><div class="actions"><button id="webhook-check" type="button" class="secondary">Ověřit webhook</button><button id="webhook-register" type="button">Registrovat webhook</button><button id="webhook-unregister" type="button" class="secondary">Deaktivovat webhook</button></div></section>
 <section><h2>Privátní úložiště</h2><p class="muted">Test vytvoří jediný náhodný zkušební záznam, ověří jeho obsah a expiraci a pokusí se ho odstranit. Může čerpat operace Blob Storage; nepoužívá AI model ani Telegram.</p><pre id="storage" role="status">Neověřeno.</pre><button id="storage-check" type="button">Ověřit úložiště</button></section>
 <section><h2>Redakční návrh</h2><p class="muted">Zadej ověřené skutečnosti. Nevkládej osobní údaje, hesla ani tokeny. Generování může čerpat rozpočet AI Gateway.</p><form id="draft-form"><label for="language">Jazyk</label><select id="language"><option value="cs">Čeština</option><option value="en">English</option></select><label for="topic">Typ návrhu</label><select id="topic"><option value="technical_update">Technická aktualizace</option><option value="project_update">Faktická aktualizace projektu</option><option value="community_rules">Pravidla komunity</option><option value="risk_notice">Informace o rizicích</option></select><label for="facts">Ověřené skutečnosti (1–8 řádků)</label><textarea id="facts" maxlength="2407" required></textarea><div class="actions"><button id="generate" type="submit">Vytvořit návrh</button></div></form>
 <label for="draft">Návrh k ruční kontrole</label><textarea id="draft" maxlength="1200"></textarea><label><input id="review" type="checkbox" class="check"> Text jsem zkontroloval</label><div class="actions"><button id="copy" type="button" class="secondary" disabled>Zkopírovat návrh</button></div><p id="draft-status" class="status" role="status">Žádný návrh nebyl vytvořen.</p></section></div>
