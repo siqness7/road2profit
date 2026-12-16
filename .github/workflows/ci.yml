@@ -16,6 +16,8 @@ jobs:
         run: php -l wordpress/road2profit-dashboard/road2profit-dashboard.php
       - name: JavaScript syntax
         run: node --check wordpress/road2profit-dashboard/dashboard.js
+      - name: Telegram API tests
+        run: node --test tests/telegram.test.cjs
       - name: Build plugin ZIP
         run: |
           mkdir -p dist
