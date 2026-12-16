@@ -38,7 +38,7 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch}={}) {
       return diagnostic({method:'POST',headers:{authorization:req.headers.authorization},body:{action:'status'}},res);
     }
     if(body.action==='capabilities'){
-      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5.4-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:false});
+      return res.status(200).json({ok:true,agent:'Road2Profit editorial assistant',mode:'draft_only',model:'openai/gpt-5-mini',model_enabled:env.AGENT_ENABLE_MODEL==='true',publishing:false,webhook_mutations:false});
     }
     if(body.action!=='draft')
       return res.status(400).json({ok:false,error:'unsupported_action'});
@@ -54,7 +54,7 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch}={}) {
     try{
       const response=await fetcher('https://ai-gateway.vercel.sh/v1/chat/completions',{
         method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json'},
-        body:JSON.stringify({model:'openai/gpt-5.4-mini',messages:[{role:'system',content:policy},{role:'user',content:JSON.stringify({language:body.language,topic:body.topic,facts:body.facts})}],max_completion_tokens:800,stream:false}),redirect:'error',signal:AbortSignal.timeout(20000)
+        body:JSON.stringify({model:'openai/gpt-5-mini',messages:[{role:'system',content:policy},{role:'user',content:JSON.stringify({language:body.language,topic:body.topic,facts:body.facts})}],max_completion_tokens:800,stream:false}),redirect:'error',signal:AbortSignal.timeout(20000)
       });
       if(!response.ok){
         // Only expose explicitly recognized error identifiers; upstream messages can contain sensitive data.
