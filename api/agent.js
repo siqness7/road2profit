@@ -48,7 +48,7 @@ function makeHandler({env=process.env,fetcher=globalThis.fetch,storageCheck=chec
       const result=await adminMonitoring({body,env,governance,fetcher,memorySdk});logFailure(result.status,result.data.error,body.action);
       return res.status(result.status).json(result.data);
     }
-    if(['scheduler_status','scheduler_settings','scheduler_run','observer_prepare'].includes(body.action)){
+    if(['scheduler_status','scheduler_settings','scheduler_run','observer_prepare','resource_status','resource_snapshot'].includes(body.action)){
       const result=await adminScheduler({body,env,governance,fetcher,memorySdk});logFailure(result.status,result.data.error,body.action);
       return res.status(result.status).json(result.data);
     }
