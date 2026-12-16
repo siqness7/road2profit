@@ -1,0 +1,16 @@
+{
+  "name": "road2profit",
+  "version": "1.1.1",
+  "description": "WordPress dashboard documenting a personal gambling experiment",
+  "private": true,
+  "scripts": {
+    "lint:php": "php -l wordpress/road2profit-dashboard/road2profit-dashboard.php",
+    "lint:js": "node --check wordpress/road2profit-dashboard/dashboard.js"
+  },
+  "dependencies": {
+    "@vercel/speed-insights": "^1.0.12"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}
