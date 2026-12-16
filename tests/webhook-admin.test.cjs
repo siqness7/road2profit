@@ -40,3 +40,13 @@ test('all webhook actions pass agent authorization before any request',async()=>
  await makeHandler({env,fetcher:async()=>{calls++;throw Error('unexpected');}})({method:'POST',headers:{authorization:'Bearer wrong'},body:{action,confirm:true}},res);assert.equal(status,401);assert.equal(calls,0);
  }
 });
+
+test('runtime configuration diagnostics identify failed flags without revealing credentials',async()=>{
+ const status=await run('webhook_status',{override:{TELEGRAM_WEBHOOK_SECRET:'bad secret!',TELEGRAM_ENABLE_SEND:'true'}});
+ assert.equal(status.status,200);assert.equal(status.data.webhook.checks.secret_configured,true);
+ assert.equal(status.data.webhook.checks.secret_valid,false);assert.equal(status.data.webhook.checks.publishing_disabled,false);
+ assert.equal(JSON.stringify(status.data).includes('bad secret!'),false);
+ const denied=await run('webhook_register',{override:{TELEGRAM_WEBHOOK_SECRET:undefined,TELEGRAM_CHAT_ID:'@example'}});
+ assert.equal(denied.status,503);assert.equal(denied.calls.length,0);assert.equal(denied.data.checks.secret_configured,false);assert.equal(denied.data.checks.channel_match,false);
+ const good=await run('webhook_status');assert.ok(Object.values(good.data.webhook.checks).every(Boolean));
+});
