@@ -48,6 +48,13 @@ async function request(payload){
     let data;try{data=await response.json()}catch{throw new Error('Odpověď serveru není dostupná. Ověř přihlášení do Vercelu.')}
     if(!response.ok||!data.ok){
       const known={unauthorized:'Neplatný klíč nebo chybějící konfigurace prostředí.',model_disabled:'AI model je v tomto prostředí vypnutý.',gateway_not_configured:'AI Gateway není nakonfigurována.',telegram_not_configured:'Telegram není nakonfigurován.',telegram_request_failed:'Telegram API neodpovědělo úspěšně.',gateway_request_failed:'AI Gateway neodpověděla úspěšně. Ověř rozpočet, kredity a konfiguraci.',invalid_draft_input:'Zkontroluj vstupní údaje.'};
+      if(data.error==='gateway_request_failed'){
+        const codeMessages={customer_verification_required:'Vercel vyžaduje ověření platební metody.',insufficient_funds:'AI Gateway nemá dostupné kredity.',quota_for_entity_exceeded:'Byl dosažen limit čerpání.',model_not_available:'Model není pro účet dostupný.',model_not_found:'Model nebyl nalezen.',rate_limit_exceeded:'Překročen limit požadavků.',invalid_api_key:'Autentizace AI Gateway selhala.',unauthorized:'Autentizace AI Gateway selhala.',invalid_request_error:'AI Gateway odmítla parametry požadavku.',forbidden:'Přístup byl odmítnut.'};
+        const status=Number.isInteger(data.gateway_status)&&data.gateway_status>=400&&data.gateway_status<=599?' HTTP '+data.gateway_status+'.':'';
+        const code=Object.prototype.hasOwnProperty.call(codeMessages,data.gateway_code)?' '+codeMessages[data.gateway_code]+' ('+data.gateway_code+')':'';
+        throw new Error('AI Gateway odmítla požadavek.'+status+code);
+      }
+      if(data.error==='gateway_transport_failed')throw new Error('AI Gateway: síťová chyba, timeout nebo nečitelná odpověď.');
       throw new Error(known[data.error]||'Požadavek nebyl úspěšný.');
     }
     return data;
